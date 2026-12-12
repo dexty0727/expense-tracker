@@ -1,7 +1,7 @@
 // Mock Google services and exercise doPost end to end.
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 function Sheet(name){this.name=name;this.rows=[];}
-Sheet.prototype={getLastRow(){return this.rows.length},appendRow(r){this.rows.push(r.slice())},
+Sheet.prototype={getLastRow(){return this.rows.length},getLastColumn(){return (this.rows[0]||[]).length},appendRow(r){this.rows.push(r.slice())},
  getRange(r,c,nr,nc){const sh=this;nr=nr||1;nc=nc||1;return{
   setValues(v){v.forEach((row,i)=>{sh.rows[r-1+i]=sh.rows[r-1+i]||[];row.forEach((x,j)=>sh.rows[r-1+i][c-1+j]=x)});return this},
   setFontWeight(){return this},
@@ -41,3 +41,7 @@ l=post({key,action:'add',amount:120,merchant:'chai stall',category:'Food & Dinin
 l=post({key,action:'delete',id}); console.log('after delete',l.transactions.length);
 if(l.review.length){l=post({key,action:'dismissReview',row:l.review[0].row});console.log('review after dismiss',l.review.length);}
 console.log('ALL OK');
+r=post({key,action:'sms',text:'Your Cr.Card XXX4321 was used for AED120.00 on 12/12/2026 at TALABAT,DUBAI-AE. Avl Cr. Limit is AED 18,880.00.'});
+console.log('UAE sms ->',r.result,r.tx.currency,r.tx.amount,r.tx.merchant,r.tx.category);
+l=post({key,action:'list'}); console.log('home',l.homeCurrency, 'currencies', l.transactions.map(t=>t.currency).join(','));
+l=post({key,action:'setHomeCurrency',currency:'inr'}); console.log('home now',l.homeCurrency);

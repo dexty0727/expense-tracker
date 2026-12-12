@@ -15,7 +15,20 @@ var SHEET_REVIEW = 'Review';
 var SHEET_SETTINGS = 'Settings';
 
 var TX_HEADERS = ['id', 'date', 'type', 'amount', 'merchant', 'category', 'mode', 'bank',
-  'account', 'ref', 'source', 'ignored', 'note', 'raw', 'msgId'];
+  'account', 'ref', 'source', 'ignored', 'note', 'raw', 'msgId', 'currency'];
+
+var DEFAULT_HOME_CURRENCY = 'AED';
+// Currency words that can come before or after an amount
+var CUR_WORDS = 'aed|dhs?|inr|rs\\.?|₹|usd|us\\$|\\$|eur|€|gbp|£|sar|qar|omr|kwd|bhd|pkr|php|egp|lkr|npr|cad|aud|sgd|chf|jpy|cny|try|thb|myr|idr';
+function normCurrency_(c) {
+  c = String(c || '').toLowerCase().replace(/\.$/, '');
+  if (c === 'rs' || c === '₹' || c === 'inr') return 'INR';
+  if (c === 'dh' || c === 'dhs' || c === 'aed') return 'AED';
+  if (c === 'us$' || c === '$' || c === 'usd') return 'USD';
+  if (c === '€') return 'EUR';
+  if (c === '£') return 'GBP';
+  return c.toUpperCase();
+}
 
 var CATEGORIES = ['Food & Dining', 'Groceries', 'Shopping', 'Transport', 'Fuel', 'Bills & Utilities',
   'Entertainment', 'Health', 'Travel', 'Rent & Housing', 'Education', 'Investments', 'EMI & Loans',
@@ -25,45 +38,51 @@ var CATEGORIES = ['Food & Dining', 'Groceries', 'Shopping', 'Transport', 'Fuel',
 var CATEGORY_KEYWORDS = [
   ['Food & Dining', ['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'dominos', 'domino', 'mcdonald', 'kfc', 'starbucks',
     'pizza', 'burger', 'eatclub', 'box8', 'faasos', 'biryani', 'bakery', 'chai', 'dhaba', 'hotel food', 'subway',
-    'haldiram', 'barbeque', 'eatsure', 'dunkin', 'baskin', 'magicpin', 'food']],
+    'haldiram', 'barbeque', 'eatsure', 'dunkin', 'baskin', 'magicpin', 'food', 'talabat', 'deliveroo', 'careem food', 'noon food', 'shawarma', 'karak', 'tim hortons', 'costa', 'caribou', 'shake shack', 'pf chang', 'hardees', 'popeyes', 'jollibee', 'eataly', 'zuma']],
   ['Groceries', ['bigbasket', 'blinkit', 'zepto', 'instamart', 'dmart', 'd mart', 'avenue supermarts', 'grofers', 'jiomart',
     'more retail', 'natures basket', 'nature s basket', 'ratnadeep', 'spencer', 'reliance fresh', 'smart bazaar', 'supermarket',
-    'kirana', 'grocery', 'milkbasket', 'country delight', 'freshtohome', 'licious', 'vegetable', 'fruits', 'dairy']],
+    'kirana', 'grocery', 'milkbasket', 'country delight', 'freshtohome', 'licious', 'vegetable', 'fruits', 'dairy', 'carrefour', 'lulu', 'spinneys', 'waitrose', 'choithrams', 'union coop', 'kibsons', 'instashop', 'west zone', 'al maya', 'viva supermarket', 'grandiose', 'nesto', 'el grocer', 'elgrocer', 'noon minutes', 'talabat mart', 'almaya', 'hypermarket', 'baqala', 'géant', 'geant', 'aswaaq', 'co-op', 'coop']],
   ['Shopping', ['amazon', 'flipkart', 'myntra', 'ajio', 'meesho', 'nykaa', 'tatacliq', 'tata cliq', 'croma', 'reliance digital',
     'decathlon', 'ikea', 'lifestyle', 'westside', 'pantaloons', 'shoppers stop', 'max fashion', 'zara', 'h&m', 'h m', 'uniqlo',
-    'firstcry', 'lenskart', 'pepperfry', 'urban ladder', 'apple', 'samsung', 'vijay sales', 'trends', 'snapdeal', 'mall']],
+    'firstcry', 'lenskart', 'pepperfry', 'urban ladder', 'apple', 'samsung', 'vijay sales', 'trends', 'snapdeal', 'mall', 'noon', 'namshi', 'sharaf dg', 'emax', 'virgin megastore', 'centrepoint', 'home centre', 'home box', 'ace hardware', 'dragon mart', 'jumbo', 'axiom', 'eros', 'max', 'splash', 'dubai mall', 'mall of the emirates', 'amazon.ae', 'shein', 'temu', 'aliexpress']],
   ['Transport', ['uber', 'ola', 'rapido', 'metro', 'redbus', 'fastag', 'nhai', 'parking', 'toll', 'namma yatri', 'blusmart',
-    'auto', 'cab', 'bmtc', 'best bus', 'ksrtc', 'tsrtc', 'msrtc']],
+    'cab', 'bmtc', 'best bus', 'ksrtc', 'tsrtc', 'msrtc', 'careem', 'rta', 'nol', 'salik', 'hala', 'dubai taxi', 'parkin', 'mawaqif', 'darb', 'yango', 'zed', 'ekar', 'udrive', 'sixt', 'hertz', 'budget rent']],
   ['Fuel', ['petrol', 'hpcl', 'bpcl', 'iocl', 'indian oil', 'indianoil', 'bharat petroleum', 'hindustan petroleum', 'shell',
-    'fuel', 'filling station', 'service station', 'nayara', 'jio-bp', 'jio bp']],
+    'fuel', 'filling station', 'service station', 'nayara', 'jio-bp', 'jio bp', 'enoc', 'adnoc', 'emarat', 'eppco']],
   ['Bills & Utilities', ['electricity', 'bescom', 'tsspdcl', 'tneb', 'msedcl', 'adani electricity', 'tata power', 'bses',
     'airtel', 'jio', 'vodafone', 'vi prepaid', 'bsnl', 'act fibernet', 'broadband', 'hathway', 'tata play', 'dish tv',
-    'gas', 'indane', 'hp gas', 'bharatgas', 'water', 'recharge', 'bbps', 'bill pay', 'billpay', 'postpaid', 'prepaid', 'dth']],
+    'gas', 'indane', 'hp gas', 'bharatgas', 'water', 'recharge', 'bbps', 'bill pay', 'billpay', 'postpaid', 'prepaid', 'dth', 'dewa', 'sewa', 'addc', 'aadc', 'fewa', 'etihad water', 'etisalat', 'e&', 'du', 'empower', 'tabreed', 'lootah', 'virgin mobile', 'swyp', 'tasheel', 'amer', 'icp', 'gdrfa', 'dubai police', 'traffic fine', 'tawtheeq']],
   ['Entertainment', ['netflix', 'spotify', 'hotstar', 'disney', 'prime video', 'primevideo', 'bookmyshow', 'pvr', 'inox',
-    'youtube', 'sonyliv', 'zee5', 'jiocinema', 'gaana', 'apple music', 'steam', 'playstation', 'xbox', 'district']],
+    'youtube', 'sonyliv', 'zee5', 'jiocinema', 'gaana', 'apple music', 'steam', 'playstation', 'xbox', 'district', 'vox', 'reel cinemas', 'novo cinemas', 'osn', 'starzplay', 'shahid', 'anghami', 'platinumlist', 'virginmegastore tickets', 'ticketmaster', 'img worlds', 'global village']],
   ['Health', ['pharmacy', 'apollo', 'medplus', '1mg', 'tata 1mg', 'pharmeasy', 'netmeds', 'hospital', 'clinic', 'diagnostic',
-    'lab', 'dental', 'doctor', 'practo', 'cult', 'cultfit', 'gym', 'fitness', 'medical', 'chemist', 'healthians']],
+    'lab', 'dental', 'doctor', 'practo', 'cult', 'cultfit', 'gym', 'fitness', 'medical', 'chemist', 'healthians', 'aster', 'life pharmacy', 'boots', 'bin sina', 'medcare', 'mediclinic', 'nmc', 'super care', 'okadoc', 'fitness first', 'gymnation']],
   ['Travel', ['makemytrip', 'goibibo', 'cleartrip', 'easemytrip', 'ixigo', 'irctc', 'indigo', 'air india', 'airindia', 'vistara',
-    'akasa', 'spicejet', 'oyo', 'airbnb', 'booking.com', 'agoda', 'treebo', 'fabhotels', 'taj', 'marriott', 'hyatt', 'airport']],
+    'akasa', 'spicejet', 'oyo', 'airbnb', 'booking.com', 'agoda', 'treebo', 'fabhotels', 'taj', 'marriott', 'hyatt', 'airport', 'emirates', 'flydubai', 'etihad', 'air arabia', 'wego', 'musafir', 'tripadvisor', 'expedia', 'qatar airways', 'saudia']],
   ['Rent & Housing', ['rent', 'nobroker', 'maintenance', 'society', 'housing', 'nestaway', 'urban company', 'urbanclap', 'plumber',
-    'electrician', 'furlenco']],
+    'electrician', 'furlenco', 'ejari', 'ewaa', 'property', 'real estate', 'dubizzle', 'bayut', 'property finder', 'dld', 'cleaning', 'justlife']],
   ['Education', ['school', 'college', 'university', 'tuition', 'udemy', 'coursera', 'byju', 'unacademy', 'upgrad', 'vedantu',
-    'books', 'stationery', 'exam', 'fees']],
+    'books', 'stationery', 'exam', 'fees', 'gems', 'taaleem', 'aldar academies', 'nursery']],
   ['Investments', ['zerodha', 'groww', 'upstox', 'angel one', 'angelone', 'kuvera', 'coin', 'mutual fund', 'mf ', 'sip', 'nps',
     'ppf', 'smallcase', 'indmoney', 'paytm money', 'etmoney', 'icici direct', 'hdfc securities', 'clearing corp', 'iccl', 'nsccl',
-    'bse ltd', 'nse']],
+    'bse ltd', 'nse', 'sarwa', 'interactive brokers', 'ibkr', 'baraka', 'etoro', 'stake', 'dfm', 'adx']],
   ['EMI & Loans', ['emi', 'loan', 'bajaj finance', 'bajaj finserv', 'home credit', 'nach', 'ecs', 'cred emi', 'lazypay',
     'simpl', 'zestmoney']],
   ['Insurance', ['lic', 'insurance', 'policy', 'policybazaar', 'acko', 'digit', 'hdfc life', 'icici pru', 'max life',
-    'star health', 'care health', 'niva bupa', 'tata aig', 'sbi life']],
+    'star health', 'care health', 'niva bupa', 'tata aig', 'sbi life', 'axa', 'gig', 'orient', 'oman insurance', 'sukoon', 'daman', 'tokio marine']],
   ['Credit Card Bill', ['credit card payment', 'cc payment', 'card payment', 'card bill', 'cred club', 'cred', 'billdesk cc',
     'payment received towards your card', 'payment towards card']],
-  ['Personal Care', ['salon', 'spa', 'parlour', 'parlor', 'barber', 'grooming', 'naturals', 'lakme', 'looks salon']],
+  ['Personal Care', ['salon', 'spa', 'parlour', 'parlor', 'barber', 'grooming', 'naturals', 'lakme', 'looks salon', 'barbershop', 'tips & toes', 'nstyle', 'bloomingdale']],
   ['Gifts & Donations', ['donation', 'charity', 'temple', 'church', 'mosque', 'gurudwara', 'trust', 'foundation', 'ngo',
     'giveindia', 'ketto', 'milaap', 'gift']]
 ];
 
 var BANKS = [
+  ['Emirates NBD', /emirates ?nbd|\benbd\b/i], ['Emirates Islamic', /emirates islamic/i], ['ADCB', /\badcb\b|abu dhabi commercial/i],
+  ['FAB', /\bfab\b|first abu dhabi/i], ['Mashreq', /mashreq/i], ['Dubai Islamic Bank', /\bdib\b|dubai islamic/i],
+  ['RAKBANK', /rak ?bank/i], ['CBD', /\bcbd\b|commercial bank of dubai/i], ['ADIB', /\badib\b|abu dhabi islamic/i],
+  ['Liv', /\bliv\b/i], ['Wio', /\bwio\b/i], ['Ajman Bank', /ajman bank/i], ['NBF', /\bnbf\b|national bank of fujairah/i],
+  ['Sharjah Islamic Bank', /sharjah islamic|\bsib\b/i], ['CBI', /\bcbi\b|commercial bank international/i], ['Al Hilal', /al hilal/i],
+  ['Emirates NBD', /\benbd\b/i],
   ['HDFC Bank', /hdfc/i], ['ICICI Bank', /icici/i], ['SBI', /\bsbi\b|state bank/i], ['Axis Bank', /axis/i],
   ['Kotak', /kotak/i], ['Yes Bank', /yes ?bank/i], ['IDFC First', /idfc/i], ['IndusInd', /indusind/i],
   ['Federal Bank', /federal/i], ['AU Bank', /\bau (small finance )?bank|aubank/i], ['RBL Bank', /\brbl\b/i],
@@ -74,7 +93,9 @@ var BANKS = [
   ['Paytm', /paytm/i], ['Jupiter', /jupiter/i], ['Fi', /\bfi money\b|federal.*fi\b/i], ['AmazonPay', /amazon ?pay/i]
 ];
 
-var GMAIL_DEFAULT_SENDERS = ['hdfcbank.net', 'hdfcbank.com', 'icicibank.com', 'sbi.co.in', 'axisbank.com', 'kotak.com',
+var GMAIL_DEFAULT_SENDERS = ['emiratesnbd.com', 'emiratesislamic.ae', 'adcb.com', 'bankfab.com', 'mashreq.com',
+  'mashreqbank.com', 'dib.ae', 'rakbank.ae', 'cbd.ae', 'adib.ae', 'hsbc.ae', 'citibank.ae', 'liv.me', 'wio.io', 'ajmanbank.ae',
+  'nbf.ae', 'sib.ae', 'cbi.ae', 'alhilalbank.ae', 'mashreqneo.com', 'careem.com', 'hdfcbank.net', 'hdfcbank.com', 'icicibank.com', 'sbi.co.in', 'axisbank.com', 'kotak.com',
   'yesbank.in', 'idfcfirstbank.com', 'indusind.com', 'federalbank.co.in', 'aubank.in', 'rblbank.com', 'bankofbaroda.co.in',
   'bankofbaroda.com', 'pnb.co.in', 'canarabank.com', 'unionbankofindia.co.in', 'indianbank.in', 'idbibank.co.in',
   'sc.com', 'hsbc.co.in', 'americanexpress.com', 'aexp.com', 'citibank.co.in', 'getonecard.app', 'sliceit.com',
@@ -158,6 +179,7 @@ function doPost(e) {
   }
   var key = PropertiesService.getScriptProperties().getProperty('API_KEY');
   if (!key || String(body.key || '') !== key) return json_({ ok: false, error: 'Wrong or missing key' });
+  ensureTxHeaders_();
 
   var lock = LockService.getScriptLock();
   try {
@@ -173,6 +195,7 @@ function doPost(e) {
       case 'reviewToTx': return json_(reviewToTx_(body));
       case 'scanGmail': scanGmailRecent(); return json_(listAll_());
       case 'startGmailImport': return json_(startGmailImport_(body.months));
+      case 'setHomeCurrency': _homeCur = null; return json_(setSetting_('homeCurrency', String(body.currency || DEFAULT_HOME_CURRENCY).toUpperCase()));
       case 'ping': return json_({ ok: true });
       default: return json_({ ok: false, error: 'Unknown action' });
     }
@@ -233,7 +256,8 @@ function recordText_(text, when, source, sender, msgId, cache) {
     ignored: false,
     note: '',
     raw: text.slice(0, 1000),
-    msgId: msgId || ''
+    msgId: msgId || '',
+    currency: parsed.currency || homeCurrency_()
   };
   sh.appendRow(TX_HEADERS.map(function (h) { return tx[h]; }));
   rows.push(tx);
@@ -242,7 +266,7 @@ function recordText_(text, when, source, sender, msgId, cache) {
 
 function looksFinancial_(text) {
   return /(debit|credit|spent|withdrawn|paid|sent|received|txn|transaction)/i.test(text) &&
-    /(rs\.?|inr|₹)\s*\d/i.test(text) && !/\botp\b|one time password|verification code/i.test(text);
+    new RegExp('(' + CUR_WORDS + ')\\s*\\d|\\d\\s*(' + CUR_WORDS + ')\\b', 'i').test(text) && !/\botp\b|one time password|verification code/i.test(text);
 }
 
 // ----------------------------------------------------------------------------
@@ -255,7 +279,8 @@ function parseTransaction(text, sender) {
   var low = t.toLowerCase();
 
   // Not transactions
-  if (/\botp\b|one[- ]time password|verification code|\bcode is\b/.test(low)) return null;
+  if (/\botp\b|one[- ]time password|verification code|\bcode is\b|\bpin is\b/.test(low)) return null;
+  if (/cashback (of )?up ?to|t ?& ?c'?s? apply|terms (and|&) conditions apply|\benjoy\b|\d+% (off|cashback|discount)|click here|https?:\/\/|www\./.test(low) && !/(debited|credited|spent|used for|purchase of|withdrawn|deducted)/.test(low)) return null;
   if (/will be (debited|charged|deducted)|is due|due date|min(imum)?\.? amt|minimum amount|amount due|total due|has requested|collect request|requested money|request of|e-?statement|statement (for|of|is)|pre-?approved|eligible for|apply now|get (a |an )?(loan|credit)|offer|cashback of up to|win |reward points? (balance|earned)|mandate (created|registered|set up)|auto ?pay (set|registered|created)|declined|failed|unsuccessful|could not be|reversed due to|insufficient/.test(low)) {
     // "reversal / refund" credits are handled below; declined / failed are skipped
     if (!/refund|reversal|reversed/.test(low) || /declined|failed|unsuccessful|could not be|insufficient/.test(low)) return null;
@@ -263,19 +288,22 @@ function parseTransaction(text, sender) {
 
   // Debit / credit keyword (first one wins)
   var debitRe = /\b(debited|debit(?:ed)? (?:of|for|by|with)|spent|sent|paid|withdrawn|withdrawal|purchase|deducted|charged|dr\b|transferred to|payment of|txn of|used (?:at|for))/i;
-  var creditRe = /\b(credited|credit(?:ed)? (?:of|for|by|with)|received|deposited|refund(?:ed)?|reversal|reversed|cr\b|added to)/i;
+  var creditRe = /\b(credited|credit(?:ed)? (?:of|for|by|with)|received|deposited|refund(?:ed)?|reversal|reversed|cr\b(?![. ]*(card|limit|lmt|crd))|added to)/i;
   var dm = debitRe.exec(t), cm = creditRe.exec(t);
+  // "Transaction of AED 50 on your card" is a debit unless the message says credited
+  if (!dm) { var weak = /\b(transaction of|trx of|txn of|amount of)\b/i.exec(t); if (weak && !cm) dm = weak; }
   if (!dm && !cm) return null;
   var type;
   if (dm && cm) type = dm.index <= cm.index ? 'debit' : 'credit';
   else type = dm ? 'debit' : 'credit';
   // "Your card ... payment of Rs X received" -> credit to card = card bill payment, treat as credit
-  var cardPayment = /payment (of .{0,25})?(has been )?received|thank you for (the |your )?payment|received towards your .{0,20}card/i.test(t);
+  var cardPayment = /(payment|paid).{0,60}(received|credited).{0,40}\bcard\b|\bcard\b.{0,40}payment.{0,40}(received|credited)|thank you for (the |your )?payment.{0,60}\bcard\b|received towards your .{0,20}card/i.test(t);
   if (cardPayment) type = 'credit';
 
   // Amount
-  var amount = pickAmount_(t);
-  if (!amount || amount <= 0) return null;
+  var am = pickAmount_(t);
+  if (!am || !am.amount || am.amount <= 0) return null;
+  var amount = am.amount;
 
   var parsed = {
     type: type,
@@ -285,36 +313,50 @@ function parseTransaction(text, sender) {
     bank: detectBank_(t + ' ' + (sender || '')),
     account: extractAccount_(t),
     ref: extractRef_(t),
-    refund: /refund|reversal|reversed|cashback/i.test(t)
+    refund: /refund|reversal|reversed|cashback/i.test(t),
+    currency: am.currency || '',
+    transfer: /\btransfer|\btrf\b|\bremittance|\bsent to\b/i.test(t)
   };
+  if (type === 'credit' && /\bsalary\b/i.test(t)) parsed.merchant = 'Salary';
+  if (parsed.merchant === 'Unknown' || parsed.merchant === 'Credit') {
+    var b = BRAND_FALLBACK.filter(function (w) { return new RegExp('\\b' + w + '\\b', 'i').test(t); })[0];
+    if (b) parsed.merchant = b.length <= 4 ? b.toUpperCase() : b.charAt(0).toUpperCase() + b.slice(1);
+  }
   if (cardPayment) { parsed.merchant = 'Card Payment'; parsed.cardPayment = true; }
   if (parsed.mode === 'ATM' && type === 'debit') parsed.merchant = 'ATM Withdrawal';
   if (parsed.merchant === 'Unknown' && parsed.mode === 'Auto-debit') parsed.merchant = 'Auto-debit';
   return parsed;
 }
 
+var BRAND_FALLBACK = ['salik', 'dewa', 'sewa', 'addc', 'fewa', 'etisalat', 'careem', 'talabat', 'deliveroo', 'noon', 'amazon',
+  'enoc', 'adnoc', 'emarat', 'nol', 'rta', 'carrefour', 'lulu', 'swiggy', 'zomato', 'uber', 'netflix', 'spotify', 'parkin', 'empower'];
+
+/** Returns {amount, currency} — the first amount that is not a balance / limit. */
 function pickAmount_(t) {
-  var re = /(?:rs\.?|inr|₹|mrp)\s*:?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/gi;
-  var m, best = null;
-  while ((m = re.exec(t)) !== null) {
-    var before = t.slice(Math.max(0, m.index - 30), m.index).toLowerCase();
-    if (/(avl|avail|available|bal|balance|limit|lmt|outstanding|total due|min)[^a-z]*\.?\s*(bal\.?|balance|lmt|limit)?\s*:?\s*(is\s*)?$/.test(before)) continue;
-    if (/(avl|avail|available)\s*(bal|balance|lmt|limit|cr\.? ?lmt|credit limit)/.test(before)) continue;
-    best = parseFloat(m[1].replace(/,/g, ''));
-    break;
+  var pre = new RegExp('(?:^|[^a-z])(' + CUR_WORDS + '|mrp)\\s*:?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,3})?)', 'gi');
+  var post = new RegExp('([0-9][0-9,]*(?:\\.[0-9]{1,3})?)\\s*(' + CUR_WORDS + ')(?![a-z])', 'gi');
+  var found = [], m;
+  while ((m = pre.exec(t)) !== null) found.push({ idx: m.index, amount: m[2], cur: m[1] });
+  while ((m = post.exec(t)) !== null) found.push({ idx: m.index, amount: m[1], cur: m[2] });
+  found.sort(function (a, b) { return a.idx - b.idx; });
+  for (var i = 0; i < found.length; i++) {
+    var f = found[i];
+    var before = t.slice(Math.max(0, f.idx - 24), f.idx + 1).toLowerCase();
+    if (/(avl|avail|available|\bbal\b|\bbal\.|balance|limit|lmt|outstanding|total due|min(imum)? (amt|amount|due)|up ?to)[^0-9]*$/.test(before)) continue;
+    var v = parseFloat(String(f.amount).replace(/,/g, ''));
+    if (!(v > 0)) continue;
+    return { amount: v, currency: f.cur.toLowerCase() === 'mrp' ? '' : normCurrency_(f.cur) };
   }
-  if (best === null) {
-    // SBI style: "debited by 120.0" / "credited by 500"
-    var m2 = /(?:debited|credited|withdrawn|spent|paid|sent)\s*(?:by|for|of|with)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b/i.exec(t);
-    if (m2) best = parseFloat(m2[1].replace(/,/g, ''));
-  }
-  return best;
+  // SBI style: "debited by 120.0" / "credited by 500" (no currency word)
+  var m2 = /(?:debited|credited|withdrawn|spent|paid|sent)\s*(?:by|for|of|with)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b/i.exec(t);
+  if (m2) return { amount: parseFloat(m2[1].replace(/,/g, '')), currency: '' };
+  return null;
 }
 
 function extractMerchant_(t, type) {
   var pats = [
     /UPI\/(?:P2M|P2A|DR|CR|MOB|PAY|COLLECT)?\/?\d{6,}\/([^\/\n]{2,40}?)(?=\s+(?:not|on|ref|avl|bal|call)\b|\/|[.,;]|$)/i,
-    /[;.]\s*([A-Za-z0-9&.' \-]{2,40}?)\s+credited\b/i,
+    /;\s*([A-Za-z0-9&.' \-]{2,40}?)\s+credited\b/i,
     /\bVPA\s+([a-z0-9.\-_]+@[a-z0-9]+)(?:\s+([A-Z][A-Z0-9&.' ]{1,30}?)(?=\s+on\b|[.,;]|$))?/,
     /\bVPA\s+([a-z0-9.\-_]+@[a-z0-9]+)/i,
     /\bto\s+VPA\s+([a-z0-9.\-_]+@[a-z0-9]+)/i,
@@ -322,9 +364,10 @@ function extractMerchant_(t, type) {
     /\bat\s+([A-Za-z0-9&.'*@_\- ]{2,40}?)(?=\s+(?:on|via|ref|txn|using|with|for|is|was|avl|available|card|\d{1,2}[-\/])\b|[.,;:]|$)/i,
     /\b(?:sent|paid|transferred|payment)\b.{0,40}?\bto\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|from|a\/c|ac|not|using|\d{1,2}[-\/])\b|[.,;:]|$)/i,
     /\bto\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not|using|\d{1,2}[-\/])\b|[.,;:]|$)/i,
+    /\bfor\s+([A-Z][A-Z0-9&.'\- ]{2,40}?)(?=\s+(?:on|account|acct|a\/c|ref)\b|[.,;]|$)/,
     /\btowards\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not)\b|[.,;:]|$)/i,
     /\bInfo:?\s*([A-Za-z0-9&.'@_\-\/ ]{2,40}?)(?=[.,;]|\s+(?:avl|bal|ref)|$)/i,
-    /\b(?:from|by)\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not|a\/c|\d{1,2}[-\/])\b|[.,;:]|$)/i
+    /\b(?:from|by)\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not|a\/c|has|have|is|was|were|into|to|for|\d{1,2}[-\/]|\d{1,2}[-\/])\b|[.,;:]|$)/i
   ];
   for (var i = 0; i < pats.length; i++) {
     var m = pats[i].exec(t);
@@ -344,7 +387,9 @@ function extractMerchant_(t, type) {
 
 function cleanMerchant_(v) {
   v = String(v || '')
-    .replace(/\b(pvt|private|ltd|limited|llp|inc|india|technologies|retail|services|solutions)\b\.?/gi, ' ')
+    .replace(/\b(pvt|private|ltd|limited|llp|inc|india|technologies|retail|services|solutions|l\.?l\.?c|fze|fzco|fz|trading|est)\b\.?/gi, ' ')
+    .replace(/([\s\-]+(dubai|abu dhabi|sharjah|ajman|al ain|fujairah|rak|ae|are|uae))+\s*$/i, '')
+    .replace(/\s+\d{2,6}$/, '')
     .replace(/[*#]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .replace(/^[\s.\-:]+|[\s.\-:]+$/g, '')
@@ -359,7 +404,8 @@ function cleanMerchant_(v) {
 function detectMode_(t) {
   if (/\bupi\b|\bvpa\b|@ok|@ybl|@paytm|@axl|@ibl|@apl/i.test(t)) return 'UPI';
   if (/\batm\b|withdrawn|cash withdrawal/i.test(t)) return 'ATM';
-  if (/credit card|\bcc\b/i.test(t)) return 'Credit Card';
+  if (/\bsalik\b/i.test(t)) return 'Salik';
+  if (/credit card|\bcc\b|cr\.? ?card/i.test(t)) return 'Credit Card';
   if (/debit card|\bdc\b/i.test(t)) return 'Debit Card';
   if (/\bcard\b/i.test(t)) return 'Card';
   if (/\bneft\b/i.test(t)) return 'NEFT';
@@ -411,7 +457,7 @@ function categorize(parsed, rules) {
       } else if (hay.indexOf(w) >= 0) return CATEGORY_KEYWORDS[i][0];
     }
   }
-  if (parsed.mode === 'UPI' || parsed.mode === 'IMPS' || parsed.mode === 'NEFT' || parsed.mode === 'RTGS') return 'Transfers';
+  if (parsed.transfer || parsed.mode === 'UPI' || parsed.mode === 'IMPS' || parsed.mode === 'NEFT' || parsed.mode === 'RTGS') return 'Transfers';
   return 'Other';
 }
 
@@ -462,9 +508,13 @@ function findDuplicate_(rows, p, when, msgId) {
     if (Number(r.amount) !== p.amount || r.type !== p.type) continue;
     if (p.ref && r.ref && String(r.ref) === String(p.ref)) return serializeTx_(r);
     var rt = new Date(r.date).getTime();
-    var close = Math.abs(rt - t) <= 20 * 60 * 1000;
-    var sameAcct = !p.account || !r.account || String(r.account) === String(p.account);
-    if (close && sameAcct && (!p.ref || !r.ref)) return serializeTx_(r);
+    if (r.source === 'Manual') continue;
+    if (p.currency && r.currency && p.currency !== r.currency) continue;
+    if (p.ref && r.ref) continue; // both have refs and they differ
+    if (Math.abs(rt - t) > 20 * 60 * 1000) continue;
+    var bothAcct = p.account && r.account;
+    if (bothAcct && String(r.account) === String(p.account)) return serializeTx_(r);
+    if (!bothAcct && String(r.merchant || '').toLowerCase() === String(p.merchant || '').toLowerCase()) return serializeTx_(r);
   }
   return null;
 }
@@ -478,6 +528,7 @@ function serializeTx_(r) {
     o[h] = v;
   });
   o.amount = Number(o.amount) || 0;
+  o.currency = o.currency || homeCurrency_();
   o.ignored = o.ignored === true || o.ignored === 'TRUE' || o.ignored === 'true';
   o.raw = String(r.raw || '').slice(0, 400);
   return o;
@@ -502,6 +553,7 @@ function listAll_() {
     review: review,
     budgets: budgets,
     categories: CATEGORIES,
+    homeCurrency: homeCurrency_(),
     lastGmailScan: props.getProperty('LAST_GMAIL_SCAN') || '',
     gmailImport: props.getProperty('IMPORT_STATE') || ''
   };
@@ -546,7 +598,7 @@ function addManual_(body) {
     date: when, type: body.type === 'credit' ? 'credit' : 'debit', amount: Number(body.amount) || 0,
     merchant: cleanMerchant_(body.merchant || 'Cash') || 'Cash', category: body.category || 'Other',
     mode: body.mode || 'Cash', bank: '', account: '', ref: '', source: 'Manual', ignored: false,
-    note: body.note || '', raw: '', msgId: ''
+    note: body.note || '', raw: '', msgId: '', currency: body.currency || homeCurrency_()
   };
   if (!tx.amount) return { ok: false, error: 'Amount required' };
   ss_().getSheetByName(SHEET_TX).appendRow(TX_HEADERS.map(function (h) { return tx[h]; }));
@@ -573,6 +625,22 @@ function reviewToTx_(body) {
   addManual_({ date: body.date, type: body.type, amount: body.amount, merchant: body.merchant,
     category: body.category, mode: body.mode || 'Bank', note: 'From review' });
   return dismissReview_(body.row);
+}
+
+var _homeCur = null;
+function homeCurrency_() {
+  if (!_homeCur) _homeCur = getSetting_('homeCurrency') || DEFAULT_HOME_CURRENCY;
+  return _homeCur;
+}
+
+/** Adds any new header columns (e.g. 'currency') to sheets made by an older version. */
+function ensureTxHeaders_() {
+  var sh = ss_().getSheetByName(SHEET_TX);
+  if (!sh) return;
+  var n = sh.getLastColumn();
+  if (n < TX_HEADERS.length) {
+    sh.getRange(1, 1, 1, TX_HEADERS.length).setValues([TX_HEADERS]).setFontWeight('bold');
+  }
 }
 
 function getSetting_(k) {
@@ -602,7 +670,7 @@ function gmailQuery_(newer) {
   var extra = (getSetting_('gmailSenders') || '').split(/[,\s]+/).filter(String);
   var senders = GMAIL_DEFAULT_SENDERS.concat(extra);
   return 'from:(' + senders.join(' OR ') + ') ' +
-    '(debited OR credited OR spent OR "transaction" OR txn OR UPI OR withdrawn OR "sent" OR "paid") ' +
+    '(debited OR credited OR spent OR "transaction" OR txn OR UPI OR withdrawn OR "sent" OR "paid" OR purchase OR "used for" OR AED) ' +
     '-subject:(statement OR OTP OR offer) ' + (newer || '');
 }
 

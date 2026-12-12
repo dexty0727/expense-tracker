@@ -25,16 +25,42 @@
   };
 
   var $ = function (id) { return document.getElementById(id); };
-  var inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
-  var inr2 = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  function money(n) { return inr.format(Math.round(n || 0)); }
-  function money2(n) { return inr2.format(n || 0); }
+  // Approximate value of 1 unit in AED. Used only to add up spends made in other currencies.
+  var RATES = { AED: 1, USD: 3.6725, EUR: 4.0, GBP: 4.7, INR: 0.0425, SAR: 0.979, QAR: 1.009, OMR: 9.54, KWD: 11.95,
+    BHD: 9.74, PKR: 0.0131, PHP: 0.0635, EGP: 0.075, LKR: 0.0123, NPR: 0.0266, CAD: 2.65, AUD: 2.4, SGD: 2.8,
+    CHF: 4.3, JPY: 0.024, CNY: 0.51, TRY: 0.1, THB: 0.107, MYR: 0.83, IDR: 0.00023 };
+  var CURRENCIES = ['AED', 'INR', 'USD', 'EUR', 'GBP', 'SAR', 'QAR', 'OMR', 'KWD', 'BHD', 'PKR', 'PHP', 'EGP'];
+  var fmtCache = {};
+  function home() { return (state.data && state.data.homeCurrency) || 'AED'; }
+  function fmt(cur, dec) {
+    var k = cur + dec;
+    if (!fmtCache[k]) {
+      try { fmtCache[k] = new Intl.NumberFormat(cur === 'INR' ? 'en-IN' : 'en-AE', { style: 'currency', currency: cur, minimumFractionDigits: 0, maximumFractionDigits: dec }); }
+      catch (e) { fmtCache[k] = { format: function (n) { return cur + ' ' + n.toFixed(dec); } }; }
+    }
+    return fmtCache[k];
+  }
+  function money(n, cur) { return fmt(cur || home(), 0).format(Math.round(n || 0)); }
+  function money2(n, cur) { return fmt(cur || home(), 2).format(n || 0); }
+  function conv(t) {
+    var c = t.currency || home(), h = home();
+    if (c === h) return t.amount;
+    return t.amount * (RATES[c] || 1) / (RATES[h] || 1);
+  }
   function compact(n) {
     n = Math.round(n || 0);
-    if (n >= 10000000) return '₹' + (n / 10000000).toFixed(1).replace(/\.0$/, '') + 'Cr';
-    if (n >= 100000) return '₹' + (n / 100000).toFixed(1).replace(/\.0$/, '') + 'L';
-    if (n >= 1000) return '₹' + (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k';
-    return '₹' + n;
+    var h = home(), sym = h === 'INR' ? '₹' : h + ' ';
+    if (h === 'INR') {
+      if (n >= 10000000) return sym + (n / 10000000).toFixed(1).replace(/\.0$/, '') + 'Cr';
+      if (n >= 100000) return sym + (n / 100000).toFixed(1).replace(/\.0$/, '') + 'L';
+    } else if (n >= 1000000) return sym + (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (n >= 1000) return sym + (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k';
+    return sym + n;
+  }
+  function txAmount(t, dec) {
+    var c = t.currency || home();
+    var main = (dec === 0 ? money : money2)(t.amount, c);
+    return c === home() ? main : main + '<div class="approx">≈ ' + money(conv(t)) + '</div>';
   }
   function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -113,15 +139,16 @@
       if (!inMonth(t, key) || !counts(t)) return;
       n++;
       if (t.type === 'credit') {
-        if (t.category === 'Refund') { spent -= t.amount; byCat['Refund'] = (byCat['Refund'] || 0); }
-        else received += t.amount;
+        if (t.category === 'Refund') spent -= conv(t);
+        else received += conv(t);
         return;
       }
-      spent += t.amount;
-      byCat[t.category] = (byCat[t.category] || 0) + t.amount;
-      byMerchant[t.merchant] = (byMerchant[t.merchant] || 0) + t.amount;
+      var v = conv(t);
+      spent += v;
+      byCat[t.category] = (byCat[t.category] || 0) + v;
+      byMerchant[t.merchant] = (byMerchant[t.merchant] || 0) + v;
       var d = new Date(t.date).getDate();
-      byDay[d] = (byDay[d] || 0) + t.amount;
+      byDay[d] = (byDay[d] || 0) + v;
     });
     delete byCat['Refund'];
     return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay };
@@ -241,7 +268,7 @@
     if (state.view === 'overview') meta = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' · ' + t.category;
     return '<div class="tx' + (t.ignored ? ' ignored' : '') + '" data-id="' + esc(t.id) + '"><div class="ico">' + icon(t.category) + '</div>' +
       '<div style="min-width:0"><div class="m">' + esc(t.merchant) + '</div><div class="meta">' + esc(meta) + (t.note ? ' · ' + esc(t.note) : '') + '</div></div>' +
-      '<div class="amt' + (t.type === 'credit' ? ' credit' : '') + '">' + (t.type === 'credit' ? '+' : '') + money2(t.amount) + '</div></div>';
+      '<div class="amt' + (t.type === 'credit' ? ' credit' : '') + '">' + (t.type === 'credit' ? '+' : '') + txAmount(t) + '</div></div>';
   }
 
   function filteredTx() {
@@ -264,7 +291,7 @@
     sel.value = state.catFilter;
     var list = filteredTx();
     var out = 0, inn = 0;
-    list.forEach(function (t) { if (!counts(t)) return; if (t.type === 'credit') inn += t.amount; else out += t.amount; });
+    list.forEach(function (t) { if (!counts(t)) return; if (t.type === 'credit') inn += conv(t); else out += conv(t); });
     $('txSummary').textContent = list.length + ' transactions' + (state.search ? ' (all months)' : '') + ' · spent ' + money(out) + (inn ? ' · received ' + money(inn) : '');
     if (!list.length) { $('txList').innerHTML = '<div class="empty-state">Nothing here.</div>'; return; }
     var groups = [], cur = null;
@@ -272,7 +299,7 @@
       var k = new Date(t.date).toDateString();
       if (!cur || cur.k !== k) { cur = { k: k, d: new Date(t.date), items: [], total: 0 }; groups.push(cur); }
       cur.items.push(t);
-      if (t.type === 'debit' && counts(t)) cur.total += t.amount;
+      if (t.type === 'debit' && counts(t)) cur.total += conv(t);
     });
     $('txList').innerHTML = groups.map(function (g) {
       return '<div class="day-head"><span>' + g.d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: state.search ? 'numeric' : undefined }) +
@@ -304,6 +331,9 @@
     $('optCardBill').checked = state.opts.excludeCardBill;
     $('optTransfers').checked = state.opts.excludeTransfers;
     $('optTheme').value = state.opts.theme;
+    var hc = $('optHome');
+    if (!hc.options.length) CURRENCIES.forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; hc.appendChild(o); });
+    hc.value = home();
   }
 
   // --------------------------------------------------------------------------
@@ -383,7 +413,7 @@
     var same = allTx().filter(function (x) { return x.merchant === t.merchant; }).length;
     openSheet(
       '<h3>' + esc(t.merchant) + '</h3>' +
-      '<div class="big-amt" style="color:' + (t.type === 'credit' ? 'var(--good)' : 'inherit') + '">' + (t.type === 'credit' ? '+' : '−') + money2(t.amount) + '</div>' +
+      '<div class="big-amt" style="color:' + (t.type === 'credit' ? 'var(--good)' : 'inherit') + '">' + (t.type === 'credit' ? '+' : '−') + txAmount(t) + '</div>' +
       '<dl class="kv"><dt>When</dt><dd>' + d.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + '</dd>' +
       (t.bank ? '<dt>Account</dt><dd>' + esc(t.bank) + (t.account ? ' ••' + esc(t.account) : '') + '</dd>' : '') +
       '<dt>Mode</dt><dd>' + esc(t.mode || '—') + '</dd><dt>Source</dt><dd>' + esc(t.source) + '</dd>' + (t.ref ? '<dt>Ref</dt><dd>' + esc(t.ref) + '</dd>' : '') + '</dl>' +
@@ -424,7 +454,8 @@
     openSheet(
       '<h3>' + (prefill.title || 'Add transaction') + '</h3>' +
       '<div class="seg" id="aType" style="margin-top:8px;width:max-content"><button data-v="debit" class="' + (prefill.type === 'credit' ? '' : 'on') + '">Spent</button><button data-v="credit" class="' + (prefill.type === 'credit' ? 'on' : '') + '">Received</button></div>' +
-      '<label>Amount (₹)<input type="number" inputmode="decimal" id="aAmount" value="' + (prefill.amount || '') + '" placeholder="0"></label>' +
+      '<div class="amt-row"><label>Amount<input type="number" inputmode="decimal" id="aAmount" value="' + (prefill.amount || '') + '" placeholder="0"></label>' +
+      '<label>Currency<select id="aCur">' + CURRENCIES.map(function (c) { return '<option' + (c === (prefill.currency || home()) ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label></div>' +
       '<label>Merchant / description<input type="text" id="aMerchant" value="' + esc(prefill.merchant || '') + '" placeholder="e.g. Cash at market"></label>' +
       '<label>Date<input type="date" id="aDate" value="' + (prefill.date || iso) + '"></label>' +
       '<label>Category</label>' + catChips(chosen) +
@@ -442,7 +473,7 @@
           if (!(amt > 0)) { toast('Enter an amount'); return; }
           var dv = $('aDate').value, dt = dv ? new Date(dv + 'T12:00:00') : new Date();
           if (dv === iso) dt = new Date();
-          var payload = { type: type, amount: amt, merchant: $('aMerchant').value.trim() || 'Cash', date: dt.toISOString(), category: chosen, mode: prefill.mode || 'Cash' };
+          var payload = { type: type, amount: amt, merchant: $('aMerchant').value.trim() || 'Cash', date: dt.toISOString(), category: chosen, mode: prefill.mode || 'Cash', currency: $('aCur').value };
           closeSheet();
           (onSubmit || function (p) { return refresh('add', p, 'Added'); })(payload).catch(function () {});
         };
@@ -484,11 +515,11 @@
   // --------------------------------------------------------------------------
   function exportCsv(onlyMonth) {
     var list = allTx().filter(function (t) { return !onlyMonth || inMonth(t, state.month); }).sort(function (a, b) { return new Date(a.date) - new Date(b.date); });
-    var head = ['Date', 'Time', 'Type', 'Amount', 'Merchant', 'Category', 'Mode', 'Bank', 'Account', 'Ref', 'Source', 'Counted', 'Note'];
+    var head = ['Date', 'Time', 'Type', 'Amount', 'Currency', 'Amount (' + home() + ')', 'Merchant', 'Category', 'Mode', 'Bank', 'Account', 'Ref', 'Source', 'Counted', 'Note'];
     var lines = [head.join(',')].concat(list.map(function (t) {
       var d = new Date(t.date);
       return [d.toLocaleDateString('en-CA'), d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), t.type === 'credit' ? 'Received' : 'Spent',
-        t.amount, t.merchant, t.category, t.mode, t.bank, t.account ? "'" + t.account : '', t.ref ? "'" + t.ref : '', t.source, counts(t) ? 'Yes' : 'No', t.note
+        t.amount, t.currency || home(), Math.round(conv(t) * 100) / 100, t.merchant, t.category, t.mode, t.bank, t.account ? "'" + t.account : '', t.ref ? "'" + t.ref : '', t.source, counts(t) ? 'Yes' : 'No', t.note
       ].map(csvCell).join(',');
     }));
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -560,6 +591,7 @@
     if (action === 'add') demo.transactions.push(Object.assign({ id: 'm' + Date.now(), source: 'Manual', bank: '', account: '', ref: '', ignored: false, note: '' }, p));
     if (action === 'delete') demo.transactions = demo.transactions.filter(function (x) { return x.id !== p.id; });
     if (action === 'setBudgets') demo.budgets = p.budgets;
+    if (action === 'setHomeCurrency') demo.homeCurrency = p.currency;
     if (action === 'dismissReview') demo.review = demo.review.filter(function (r) { return r.row !== p.row; });
     if (action === 'reviewToTx') { demoApi('add', p); demo.review = demo.review.filter(function (r) { return r.row !== p.row; }); }
     if (action === 'startGmailImport') demo.gmailImport = JSON.stringify({ months: p.months, added: 0, done: false });
@@ -568,10 +600,10 @@
   }
   function makeDemo() {
     var seed = 7; function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
-    var M = [['Swiggy', 'Food & Dining', 150, 650, 'UPI'], ['Zomato', 'Food & Dining', 180, 700, 'UPI'], ['Blinkit', 'Groceries', 120, 900, 'UPI'],
-      ['Bigbasket', 'Groceries', 600, 2500, 'Credit Card'], ['Amazon', 'Shopping', 300, 4000, 'Credit Card'], ['Uber', 'Transport', 120, 550, 'UPI'],
-      ['Rapido', 'Transport', 40, 180, 'UPI'], ['Shell Petrol Pump', 'Fuel', 1500, 3500, 'Debit Card'], ['Starbucks', 'Food & Dining', 300, 650, 'Credit Card'],
-      ['Apollo Pharmacy', 'Health', 200, 1400, 'UPI'], ['Bookmyshow', 'Entertainment', 400, 1200, 'Credit Card'], ['Ramesh Kumar', 'Transfers', 200, 3000, 'UPI']];
+    var M = [['Talabat', 'Food & Dining', 25, 120, 'Credit Card'], ['Deliveroo', 'Food & Dining', 30, 140, 'Credit Card'], ['Carrefour', 'Groceries', 40, 450, 'Debit Card'],
+      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 900, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
+      ['Salik', 'Transport', 4, 8, 'Salik'], ['Enoc', 'Fuel', 80, 220, 'Debit Card'], ['Tim Hortons', 'Food & Dining', 15, 45, 'Debit Card'],
+      ['Life Pharmacy', 'Health', 30, 250, 'Debit Card'], ['Vox Cinemas', 'Entertainment', 50, 180, 'Credit Card'], ['Ahmed Ali', 'Transfers', 100, 1500, 'Bank']];
     var tx = [], now = new Date(), id = 0;
     for (var back = 0; back < 120; back++) {
       var day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
@@ -581,20 +613,20 @@
         var dt = new Date(day.getTime() + (8 + rnd() * 14) * 3600000);
         if (dt > now) continue;
         tx.push({ id: 'd' + (id++), date: dt.toISOString(), type: 'debit', amount: Math.round(m[2] + rnd() * (m[3] - m[2])), merchant: m[0], category: m[1], mode: m[4],
-          bank: m[4] === 'Credit Card' ? 'ICICI Bank' : 'HDFC Bank', account: m[4] === 'Credit Card' ? '9876' : '1234', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
-          raw: m[4] === 'UPI' ? 'Sent Rs.' + Math.round(m[2]) + '.00 From HDFC Bank A/C *1234 To ' + m[0].toUpperCase() + ' On ' + dt.toLocaleDateString('en-GB') + ' Ref 4345' + (100000 + id) : '' });
+          bank: m[4] === 'Credit Card' ? 'Mashreq' : 'Emirates NBD', account: m[4] === 'Credit Card' ? '5678' : '1234', currency: 'AED', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
+          raw: m[4] === 'Credit Card' ? 'Your Cr.Card XXX5678 was used for AED' + m[2] + '.00 at ' + m[0].toUpperCase() + ',DUBAI-AE. Avl Cr. Limit is AED 18,880.00.' : '' });
       }
       if (day.getDate() === 1) {
-        tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 10 * 3600000).toISOString(), type: 'credit', amount: 85000, merchant: 'Acme Corp Salary', category: 'Income', mode: 'NEFT', bank: 'HDFC Bank', account: '1234', ref: '', source: 'SMS', ignored: false, note: '', raw: '' });
-        tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 11 * 3600000).toISOString(), type: 'debit', amount: 22000, merchant: 'Rent', category: 'Rent & Housing', mode: 'UPI', bank: 'HDFC Bank', account: '1234', ref: '', source: 'SMS', ignored: false, note: 'Flat rent', raw: '' });
+        tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 10 * 3600000).toISOString(), type: 'credit', amount: 18000, currency: 'AED', merchant: 'Salary', category: 'Income', mode: 'Bank', bank: 'Emirates NBD', account: '1234', ref: '', source: 'SMS', ignored: false, note: '', raw: '' });
+        tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 11 * 3600000).toISOString(), type: 'debit', amount: 6500, currency: 'AED', merchant: 'Rent', category: 'Rent & Housing', mode: 'Bank', bank: 'Emirates NBD', account: '1234', ref: '', source: 'SMS', ignored: false, note: 'Flat rent', raw: '' });
       }
-      if (day.getDate() === 5) tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 9 * 3600000).toISOString(), type: 'debit', amount: 649, merchant: 'Netflix', category: 'Entertainment', mode: 'Credit Card', bank: 'ICICI Bank', account: '9876', ref: '', source: 'SMS', ignored: false, note: '', raw: '' });
-      if (day.getDate() === 12) tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 9 * 3600000).toISOString(), type: 'debit', amount: 1180, merchant: 'Bescom', category: 'Bills & Utilities', mode: 'UPI', bank: 'HDFC Bank', account: '1234', ref: '', source: 'Email', ignored: false, note: '', raw: '' });
+      if (day.getDate() === 5) tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 9 * 3600000).toISOString(), type: 'debit', amount: 15.99, currency: 'USD', merchant: 'Netflix', category: 'Entertainment', mode: 'Credit Card', bank: 'Mashreq', account: '5678', ref: '', source: 'SMS', ignored: false, note: '', raw: '' });
+      if (day.getDate() === 12) tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 9 * 3600000).toISOString(), type: 'debit', amount: 420, currency: 'AED', merchant: 'Dewa', category: 'Bills & Utilities', mode: 'Bank', bank: 'Emirates NBD', account: '1234', ref: '', source: 'Email', ignored: false, note: '', raw: '' });
     }
     return {
       transactions: tx, categories: DEFAULT_CATS,
-      budgets: { 'Food & Dining': 8000, 'Shopping': 6000, 'Transport': 3000 },
-      review: [{ row: 2, date: new Date(now.getTime() - 3600000).toISOString(), source: 'SMS', text: 'Your a/c no. XXXXXXXX1234 is debited for Rs 2,499 towards SI ref 88231 on 12-12-26. Avl bal Rs 45,210.' }],
+      budgets: { 'Food & Dining': 1500, 'Shopping': 1200, 'Transport': 600 }, homeCurrency: 'AED',
+      review: [{ row: 2, date: new Date(now.getTime() - 3600000).toISOString(), source: 'SMS', text: 'Your a/c XXX1234 has a debit of AED 299.00 towards SI 88231 on 12/12/2026. Avl bal AED 8,210.00' }],
       lastGmailScan: new Date(now.getTime() - 25 * 60000).toISOString(), gmailImport: ''
     };
   }
@@ -631,9 +663,11 @@
         var item = state.data.review.find(function (r) { return r.row === row; });
         if (rv.dataset.act === 'dismiss') refresh('dismissReview', { row: row }, 'Dismissed').catch(function () {});
         else {
-          var am = /(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d+)?)/i.exec(item.text);
+          var am = /(?:rs\.?|inr|₹|aed|dhs?|usd|eur|gbp|sar)\s*([\d,]+(?:\.\d+)?)/i.exec(item.text);
+          var cm = /\b(aed|dhs?|inr|rs|usd|eur|gbp|sar)\b/i.exec(item.text);
+          var cur = cm ? ({ rs: 'INR', dh: 'AED', dhs: 'AED' }[cm[1].toLowerCase()] || cm[1].toUpperCase()) : home();
           openAdd({ title: 'Add from message', amount: am ? parseFloat(am[1].replace(/,/g, '')) : '', type: /credited|received/i.test(item.text) ? 'credit' : 'debit',
-            date: new Date(item.date).toISOString().slice(0, 10), mode: 'Bank', category: 'Other' },
+            date: new Date(item.date).toISOString().slice(0, 10), mode: 'Bank', category: 'Other', currency: cur },
             function (p) { return refresh('reviewToTx', Object.assign(p, { row: row }), 'Added'); });
         }
       }
@@ -668,6 +702,7 @@
     $('exportAll').onclick = function () { exportCsv(false); };
     $('optCardBill').onchange = function () { state.opts.excludeCardBill = this.checked; save(LS_OPTS, state.opts); };
     $('optTransfers').onchange = function () { state.opts.excludeTransfers = this.checked; save(LS_OPTS, state.opts); };
+    $('optHome').onchange = function () { fmtCache = {}; refresh('setHomeCurrency', { currency: this.value }, 'Main currency: ' + this.value).catch(function () {}); };
     $('optTheme').onchange = function () { state.opts.theme = this.value; save(LS_OPTS, state.opts); applyTheme(); };
 
     document.addEventListener('visibilitychange', function () {

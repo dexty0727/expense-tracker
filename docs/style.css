@@ -206,3 +206,7 @@ label.check input { width: 20px; height: 20px; margin: 0; flex-shrink: 0; accent
 table.data { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 table.data th, table.data td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--border); }
 table.data td:last-child, table.data th:last-child { text-align: right; }
+
+.approx { font-size: 11px; font-weight: 500; color: var(--text-2); }
+.big-amt .approx { font-size: 14px; }
+.amt-row { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }

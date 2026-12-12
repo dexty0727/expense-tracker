@@ -1,6 +1,6 @@
 # SMS Expense Tracker
 
-An expense tracker for iPhone and Android, built on your bank SMS and Gmail alerts. Your data stays in **your own Google Sheet**.
+An expense tracker for iPhone and Android, built on your bank SMS and Gmail alerts. It works with UAE banks (AED) and Indian banks (INR), and other currencies are converted approximately. Your data stays in **your own Google Sheet**.
 
 - **Dashboard:** https://dexty0727.github.io/expense-tracker/ (try it with demo data, no setup needed)
 - **Setup guide:** [SETUP.md](SETUP.md)

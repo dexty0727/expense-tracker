@@ -86,12 +86,11 @@ Repeat 3b for these keywords so every bank format is caught:
 
 | Keyword | Catches |
 |---|---|
-| `debited` | most debit and UPI SMS (all banks) |
+| `AED` | **UAE banks (most important).** Almost every Emirates NBD / ADCB / FAB / Mashreq / DIB / RAKBANK / Wio / Liv transaction SMS contains "AED" |
+| `USD` *(optional)* | online purchases in dollars (Netflix, Apple, Amazon.com…) |
+| `debited` | debit SMS, including Indian banks |
 | `credited` | salary, refunds, money received |
-| `spent` | credit and debit card purchases |
-| `Sent Rs` | HDFC-style UPI payments |
-| `withdrawn` *(optional)* | ATM cash |
-| `paid` *(optional)* | wallets and some UPI apps |
+| `Sent Rs` *(Indian accounts only)* | HDFC-style UPI payments |
 
 Messages that aren't transactions (OTPs, offers, statements, personal texts) are **thrown away** by the script and never saved.
 Anything that looks like money but can't be read lands in the app's **Review** tab, where you can add it with one tap.
@@ -127,6 +126,18 @@ Both phones show the same data, and category changes and budgets sync between th
 
 ---
 
+## Updating to a new version of the script
+
+When the code is updated (for example to add a bank format):
+1. Open your Google Sheet, then **Extensions → Apps Script**.
+2. Replace everything in `Code.gs` with the latest
+   **https://raw.githubusercontent.com/dexty0727/expense-tracker/main/apps-script/Code.gs** and press **Ctrl+S**.
+3. Also replace `appsscript.json` with the latest one (it sets the Dubai time zone).
+4. Click **Deploy → Manage deployments → ✏ (Edit) → Version: New version → Deploy**.
+   Your Web app URL and secret key stay the same, so nothing changes on your phones.
+
+---
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -136,4 +147,5 @@ Both phones show the same data, and category changes and budgets sync between th
 | A bank’s SMS lands in Review | Add it from the Review tab. If it happens every time, send me a sample (with the numbers changed) and I’ll add that format. |
 | Changed `Code.gs` later | Apps Script → **Deploy → Manage deployments → ✏ Edit → Version: New version → Deploy**. The URL stays the same. |
 | Key leaked | Run `rotateKey` in Apps Script, then update the shortcut and reconnect the apps. |
+| Spends in USD/EUR etc. | Shown in their own currency with an approximate value in your main currency (≈), and added to totals. Change the main currency in Settings. |
 | Gmail missing a bank | In the Sheet's **Settings** tab, add a row: `gmailSenders` with the bank's email domain(s), for example `mybank.com`. |
