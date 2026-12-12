@@ -215,3 +215,6 @@ textarea { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px sol
 textarea:focus { border-color: var(--accent); }
 .paste-cta { display: block; width: 100%; text-align: left; margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--border); background: var(--surface-2); color: var(--text-2); font-size: 13px; cursor: pointer; }
 .paste-cta b { color: var(--accent-ink); }
+
+.smslog-row { padding: 8px 0; border-top: 1px solid var(--border); }
+.smslog-row .tiny { overflow-wrap: anywhere; }

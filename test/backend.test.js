@@ -71,3 +71,11 @@ l=post({key,action:'clearReview'}); console.log('review',b2,'->',l.review.length
 assert(l.review.length===0 && ctx.getSetting_('dismissedMsgs').includes('msgX'));
 l=post({key,action:'redoGmailImport',months:6}); console.log('after redo: email tx left =',l.transactions.filter(t=>t.source==='Email').length);
 console.log('CLEAR/REDO OK');
+
+// SMS log
+{
+  const lr = post({ key, action: 'list' });
+  assert.ok(Array.isArray(lr.smsLog) && lr.smsLog.length >= 3, 'sms log present');
+  console.log('sms log:', lr.smsLog.slice(0, 3).map(l => l.result + (l.detail ? ' ' + l.detail : '')).join(' | '));
+  console.log('SMS LOG OK');
+}

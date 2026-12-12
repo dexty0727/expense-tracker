@@ -329,6 +329,12 @@
       } catch (e) {}
     }
     $('gmailInfo').textContent = info;
+    var LOGLBL = { added: '✓ Added', duplicate: '= Already had it', review: '? Sent to Review', ignored: '– Skipped (not a transaction)', error: '⚠ Error' };
+    var log = d.smsLog || [];
+    $('smsLog').innerHTML = log.length ? log.map(function (l) {
+      return '<div class="smslog-row"><div><div class="small"><b>' + esc(LOGLBL[l.result] || l.result) + '</b>' + (l.detail ? ' · ' + esc(l.detail) : '') + '</div>' +
+        '<div class="tiny muted">' + esc(new Date(l.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + ' · ' + esc(l.text) + '</div></div></div>';
+    }).join('') : '<div class="empty-state small">No SMS received yet' + (c.demo ? '' : ' since this update') + '.</div>';
     $('optCardBill').checked = state.opts.excludeCardBill;
     $('optTransfers').checked = state.opts.excludeTransfers;
     $('optTheme').value = state.opts.theme;
@@ -676,7 +682,8 @@
       transactions: tx, categories: DEFAULT_CATS,
       budgets: { 'Food & Dining': 1500, 'Shopping': 1200, 'Transport': 600 }, homeCurrency: 'AED',
       review: [{ row: 2, date: new Date(now.getTime() - 3600000).toISOString(), source: 'SMS', text: 'Your a/c XXX1234 has a debit of AED 299.00 towards SI 88231 on 12/12/2026. Avl bal AED 8,210.00' }],
-      lastGmailScan: new Date(now.getTime() - 25 * 60000).toISOString(), gmailImport: ''
+      lastGmailScan: new Date(now.getTime() - 25 * 60000).toISOString(), gmailImport: '',
+      smsLog: [{ date: new Date(now.getTime() - 3600000).toISOString(), result: 'added', detail: 'AED 42.5 Careem', text: 'Your Cr.Card XXX1234 was used for AED 42.50 at CAREEM ...' }]
     };
   }
 

@@ -13,6 +13,7 @@ var SHEET_TX = 'Transactions';
 var SHEET_RULES = 'Rules';
 var SHEET_REVIEW = 'Review';
 var SHEET_SETTINGS = 'Settings';
+var SHEET_SMSLOG = 'SMS Log';
 
 var TX_HEADERS = ['id', 'date', 'type', 'amount', 'merchant', 'category', 'mode', 'bank',
   'account', 'ref', 'source', 'ignored', 'note', 'raw', 'msgId', 'currency'];
@@ -221,8 +222,36 @@ function handleSms_(body) {
   if (!text) return { ok: false, error: 'No text' };
   var when = body.date ? new Date(body.date) : new Date();
   if (isNaN(when.getTime())) when = new Date();
-  var res = recordText_(text, when, 'SMS', String(body.sender || ''), '');
-  return { ok: true, result: res.status, tx: res.tx || null };
+  var res;
+  try {
+    res = recordText_(text, when, 'SMS', String(body.sender || ''), '');
+  } catch (err) {
+    logSms_(text, 'error', String(err && err.message || err));
+    throw err;
+  }
+  var t = res.tx;
+  logSms_(text, res.status, t ? (t.currency || '') + ' ' + t.amount + ' ' + (t.merchant || '') : '');
+  return { ok: true, result: res.status, tx: t || null };
+}
+
+/** Every SMS the phone sends is written to the "SMS Log" tab, so you can see that it arrived and what happened to it. */
+function logSms_(text, result, detail) {
+  try {
+    var ss = ss_();
+    var sh = ss.getSheetByName(SHEET_SMSLOG) || ensureSheet_(ss, SHEET_SMSLOG, ['received', 'result', 'detail', 'text']);
+    if (sh.getLastRow() === 0) sh.appendRow(['received', 'result', 'detail', 'text']);
+    sh.appendRow([new Date(), result, detail || '', String(text).slice(0, 500)]);
+    if (sh.getLastRow() > 600) sh.deleteRows(2, 100);
+  } catch (e) {}
+}
+
+function readSmsLog_(n) {
+  var sh = ss_().getSheetByName(SHEET_SMSLOG);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var count = Math.min(n, sh.getLastRow() - 1);
+  return sh.getRange(sh.getLastRow() - count + 1, 1, count, 4).getValues().reverse().map(function (r) {
+    return { date: r[0] instanceof Date ? r[0].toISOString() : String(r[0]), result: r[1], detail: r[2], text: String(r[3]).slice(0, 160) };
+  });
 }
 
 /**
@@ -631,7 +660,8 @@ function listAll_() {
     categories: CATEGORIES,
     homeCurrency: homeCurrency_(),
     lastGmailScan: props.getProperty('LAST_GMAIL_SCAN') || '',
-    gmailImport: props.getProperty('IMPORT_STATE') || ''
+    gmailImport: props.getProperty('IMPORT_STATE') || '',
+    smsLog: readSmsLog_(15)
   };
 }
 
