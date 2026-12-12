@@ -45,3 +45,7 @@ r=post({key,action:'sms',text:'Your Cr.Card XXX4321 was used for AED120.00 on 12
 console.log('UAE sms ->',r.result,r.tx.currency,r.tx.amount,r.tx.merchant,r.tx.category);
 l=post({key,action:'list'}); console.log('home',l.homeCurrency, 'currencies', l.transactions.map(t=>t.currency).join(','));
 l=post({key,action:'setHomeCurrency',currency:'inr'}); console.log('home now',l.homeCurrency);
+r=post({key,action:'sms',text:'Purchase of AED 45.50 with Debit Card ending 1234 at CARREFOUR CITY CENTRE, DUBAI. Avl Balance is AED 5,230.10',date:'2026-12-10T09:30:00.000Z'});
+console.log('pasted ->',r.result,r.tx.date,r.tx.merchant);
+r=post({key,action:'sms',text:'Purchase of AED 45.50 with Debit Card ending 1234 at CARREFOUR CITY CENTRE, DUBAI.',date:'2026-12-10T09:31:00.000Z'});
+console.log('pasted again ->',r.result);

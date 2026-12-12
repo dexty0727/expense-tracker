@@ -119,7 +119,7 @@ Both phones show the same data, and category changes and budgets sync between th
   Use ‹ › to change month. Tap the month name to jump back to the current month.
 - **Tap any transaction** to fix its category. With *“Always use this category for …”* ticked, all past and future transactions from that merchant change too.
   You can also rename the merchant, add a note, or **leave it out of totals** (for example moving money between your own accounts).
-- **＋ button:** add cash spends by hand.
+- **＋ button:** add cash spends by hand, or tap **📋 Paste it instead** to paste a bank SMS that was missed (for example when your phone was offline). It is read just like an automatic one; set the time it arrived, and pasting the same SMS twice is detected.
 - **Budgets:** Overview → *By category* → **Budgets**.
 - **Export:** Settings → *This month* / *Everything* gives a CSV file that opens in Excel. Your full data is also always in the Google Sheet.
 - **Credit card bills:** paying your card bill is left out of totals by default, so you don't count the same spending twice (each card purchase is already counted).

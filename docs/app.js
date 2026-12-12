@@ -453,6 +453,7 @@
     var chosen = prefill.category || 'Food & Dining';
     openSheet(
       '<h3>' + (prefill.title || 'Add transaction') + '</h3>' +
+      (prefill.title ? '' : '<button class="paste-cta" id="aPasteLink">📋 Missed a bank SMS? <b>Paste it instead</b></button>') +
       '<div class="seg" id="aType" style="margin-top:8px;width:max-content"><button data-v="debit" class="' + (prefill.type === 'credit' ? '' : 'on') + '">Spent</button><button data-v="credit" class="' + (prefill.type === 'credit' ? 'on' : '') + '">Received</button></div>' +
       '<div class="amt-row"><label>Amount<input type="number" inputmode="decimal" id="aAmount" value="' + (prefill.amount || '') + '" placeholder="0"></label>' +
       '<label>Currency<select id="aCur">' + CURRENCIES.map(function (c) { return '<option' + (c === (prefill.currency || home()) ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label></div>' +
@@ -462,6 +463,7 @@
       '<button class="btn primary" id="aSave">Add</button>',
       function (root) {
         var type = prefill.type === 'credit' ? 'credit' : 'debit';
+        if ($('aPasteLink')) $('aPasteLink').onclick = function () { closeSheet(); openPaste(); };
         root.querySelectorAll('#aType button').forEach(function (b) {
           b.onclick = function () { root.querySelectorAll('#aType button').forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); type = b.dataset.v; };
         });
@@ -478,6 +480,49 @@
           (onSubmit || function (p) { return refresh('add', p, 'Added'); })(payload).catch(function () {});
         };
         setTimeout(function () { if (!prefill.amount) $('aAmount').focus(); }, 250);
+      });
+  }
+
+  // Paste one or more bank SMS (e.g. ones missed while offline); the server reads them exactly like automatic ones.
+  function openPaste() {
+    var now = new Date(), local = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    openSheet(
+      '<h3>Paste bank SMS</h3>' +
+      '<p class="small muted">In Messages, press and hold the bank SMS → <b>Copy</b>, then paste it here. You can paste several at once, with an empty line between them.</p>' +
+      '<textarea id="pText" rows="6" placeholder="e.g. Purchase of AED 45.50 with Debit Card ending 1234 at CARREFOUR…"></textarea>' +
+      '<button class="btn" id="pClip">📋 Paste from clipboard</button>' +
+      '<label>When did the SMS arrive?<input type="datetime-local" id="pWhen" value="' + local + '"></label>' +
+      '<button class="btn primary" id="pSave">Add</button>',
+      function () {
+        $('pClip').onclick = function () {
+          if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Press and hold in the box, then tap Paste'); $('pText').focus(); return; }
+          navigator.clipboard.readText().then(function (t) {
+            if (!t) { toast('Clipboard is empty'); return; }
+            var box = $('pText'); box.value = box.value.trim() ? box.value.trim() + '\n\n' + t.trim() : t.trim();
+          }, function () { toast('Press and hold in the box, then tap Paste'); $('pText').focus(); });
+        };
+        $('pSave').onclick = function () {
+          var msgs = $('pText').value.split(/\n\s*\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+          if (!msgs.length) { toast('Paste an SMS first'); return; }
+          var when = $('pWhen').value ? new Date($('pWhen').value) : new Date();
+          closeSheet();
+          setBusy(true);
+          var tally = { added: 0, duplicate: 0, review: 0, ignored: 0 };
+          msgs.reduce(function (p, text, i) {
+            // space multiple messages a minute apart so they don't look like duplicates of each other
+            var d = new Date(when.getTime() + i * 60000);
+            return p.then(function () { return api('sms', { text: text, date: d.toISOString() }); })
+              .then(function (r) { tally[r.result] = (tally[r.result] || 0) + 1; });
+          }, Promise.resolve()).then(function () {
+            var parts = [];
+            if (tally.added) parts.push(tally.added + ' added');
+            if (tally.duplicate) parts.push(tally.duplicate + ' already recorded');
+            if (tally.review) parts.push(tally.review + ' sent to Review');
+            if (tally.ignored) parts.push(tally.ignored + ' not a transaction');
+            return refresh('list', null, parts.join(' · ') || 'Done');
+          }).catch(function (e) { setBusy(false, 'err'); toast('⚠️ ' + e.message); });
+        };
+        setTimeout(function () { $('pText').focus(); }, 250);
       });
   }
 
@@ -596,6 +641,7 @@
     if (action === 'reviewToTx') { demoApi('add', p); demo.review = demo.review.filter(function (r) { return r.row !== p.row; }); }
     if (action === 'startGmailImport') demo.gmailImport = JSON.stringify({ months: p.months, added: 0, done: false });
     if (action === 'scanGmail') demo.lastGmailScan = new Date().toISOString();
+    if (action === 'sms') return { ok: true, result: /\b(aed|rs|inr|usd)\b/i.test(p.text) ? 'review' : 'ignored' };
     return Object.assign({ ok: true }, demo);
   }
   function makeDemo() {

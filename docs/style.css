@@ -130,7 +130,7 @@ main { padding: 4px 12px 24px; }
 .empty-state { text-align: center; color: var(--text-2); padding: 32px 16px; }
 
 .filters { display: flex; flex-direction: column; gap: 8px; position: sticky; top: calc(54px + env(safe-area-inset-top)); z-index: 4; background: var(--bg); padding-bottom: 6px; }
-input[type=search], input[type=text], input[type=url], input[type=password], input[type=number], input[type=date], select, textarea {
+input[type=search], input[type=text], input[type=url], input[type=password], input[type=number], input[type=date], input[type=datetime-local], select, textarea {
   width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); outline: none;
 }
 input:focus, select:focus { border-color: var(--accent); }
@@ -210,3 +210,8 @@ table.data td:last-child, table.data th:last-child { text-align: right; }
 .approx { font-size: 11px; font-weight: 500; color: var(--text-2); }
 .big-amt .approx { font-size: 14px; }
 .amt-row { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
+
+textarea { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; resize: vertical; outline: none; margin-top: 6px; }
+textarea:focus { border-color: var(--accent); }
+.paste-cta { display: block; width: 100%; text-align: left; margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--border); background: var(--surface-2); color: var(--text-2); font-size: 13px; cursor: pointer; }
+.paste-cta b { color: var(--accent-ink); }
