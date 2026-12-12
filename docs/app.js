@@ -320,6 +320,7 @@
     var c = state.conn;
     $('connInfo').textContent = c.demo ? 'Demo mode — nothing is saved to Google.' : 'Connected to ' + c.url.replace(/^https:\/\/script\.google\.com\/macros\/s\/(.{6}).*$/, 'Google Apps Script (…$1…)');
     $('copySetupLink').hidden = !!c.demo;
+    $('copyShortcutUrl').hidden = !!c.demo;
     var d = state.data || {};
     var info = d.lastGmailScan ? 'Checked automatically every hour. Last check: ' + new Date(d.lastGmailScan).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Checked automatically every hour once set up.';
     if (d.gmailImport) {
@@ -743,6 +744,14 @@
       if (navigator.share && /Android|iPhone|iPad/i.test(navigator.userAgent)) navigator.share({ title: 'Expenses setup link', url: link }).catch(function () {});
       else if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, function () { prompt('Copy this link:', link); });
       else prompt('Copy this link:', link);
+    };
+    $('copyShortcutUrl').onclick = function () {
+      var c = state.conn;
+      var link = c.url + (c.url.indexOf('?') < 0 ? '?' : '&') + 'action=sms&key=' + encodeURIComponent(c.key);
+      var box = $('shortcutUrlBox');
+      box.value = link; box.hidden = false; box.focus(); box.select();
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link copied. Paste it into the Shortcut'); }, function () { toast('Select the link below and copy it'); });
+      else toast('Select the link below and copy it');
     };
     $('disconnectBtn').onclick = function () {
       if (!confirm('Disconnect this device? Your data stays in your Google Sheet.')) return;

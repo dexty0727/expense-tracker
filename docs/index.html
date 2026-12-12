@@ -118,6 +118,9 @@
         <p class="small muted" id="connInfo"></p>
         <button class="btn" id="copySetupLink">Copy setup link for another phone</button>
         <p class="tiny muted">Open that link on your Android (or any) phone to see the same expenses. It contains your secret key — only send it to yourself.</p>
+        <button class="btn" id="copyShortcutUrl">Copy link for iPhone Shortcut</button>
+        <p class="tiny muted">Paste it as the URL in the Shortcut's "Get Contents of URL" action. The key is already inside, so the body only needs one field: <b>text</b> = Shortcut Input.</p>
+        <textarea id="shortcutUrlBox" rows="3" readonly hidden style="width:100%;font-size:12px"></textarea>
         <button class="btn danger-outline" id="disconnectBtn">Disconnect this device</button>
       </div>
       <div class="card">

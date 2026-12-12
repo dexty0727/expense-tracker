@@ -79,3 +79,14 @@ console.log('CLEAR/REDO OK');
   console.log('sms log:', lr.smsLog.slice(0, 3).map(l => l.result + (l.detail ? ' ' + l.detail : '')).join(' | '));
   console.log('SMS LOG OK');
 }
+
+// Key and action in the link; body has only the SMS text (iPhone Shortcut style)
+{
+  const r1 = ctx.doPost({ parameter: { key: ' ' + key + ' ', action: 'sms' }, postData: { contents: JSON.stringify({ text: 'Your Cr.Card XXX9999 was used for AED 77.00 at SPINNEYS DUBAI on 13/12/2026' }) } });
+  assert.equal(r1.ok, true); assert.equal(r1.result, 'added');
+  const r2 = ctx.doPost({ parameter: { key: 'nope', action: 'sms' }, postData: { contents: JSON.stringify({ text: 'x AED 1' }) } });
+  assert.equal(r2.ok, false);
+  const r3 = ctx.doPost({ parameter: { key, action: 'sms' }, postData: { contents: '{}' } });
+  assert.equal(r3.error, 'No text');
+  console.log('LINK KEY OK');
+}

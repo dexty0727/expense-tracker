@@ -178,8 +178,15 @@ function doPost(e) {
     // Shortcuts can also send form fields
     body = (e && e.parameter) || {};
   }
+  // The key and action can also come in the link itself (?key=…&action=sms), so the iPhone Shortcut
+  // only needs the SMS text in its body. Values are trimmed so a stray space doesn't break it.
+  var q = (e && e.parameter) || {};
+  if (typeof body !== 'object' || body === null) body = {};
+  if (!body.key && q.key) body.key = q.key;
+  if (!body.action && q.action) body.action = q.action;
+  if (!body.text && !body.message && q.text) body.text = q.text;
   var key = PropertiesService.getScriptProperties().getProperty('API_KEY');
-  if (!key || String(body.key || '') !== key) return json_({ ok: false, error: 'Wrong or missing key' });
+  if (!key || String(body.key || '').trim() !== key) return json_({ ok: false, error: 'Wrong or missing key' });
   ensureTxHeaders_();
 
   var lock = LockService.getScriptLock();
