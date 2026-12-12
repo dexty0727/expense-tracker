@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Expenses">
+<meta name="robots" content="noindex">
+<title>Expenses</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="month-nav" id="monthNav">
+      <button class="icon-btn" id="prevMonth" aria-label="Previous month">‹</button>
+      <button class="month-label" id="monthLabel">—</button>
+      <button class="icon-btn" id="nextMonth" aria-label="Next month">›</button>
+    </div>
+    <div class="top-actions">
+      <span class="sync" id="syncState" title="Sync status"></span>
+      <button class="icon-btn" id="refreshBtn" aria-label="Refresh">⟳</button>
+    </div>
+  </header>
+
+  <main id="views">
+    <!-- Connect / onboarding -->
+    <section class="view" id="view-connect" hidden>
+      <div class="card onboarding">
+        <h1>SMS Expense Tracker</h1>
+        <p class="muted">Connect to your Google Sheet backend. You get the <b>Web app URL</b> and <b>secret key</b> during setup (see the guide).</p>
+        <label>Web app URL<input id="cUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+        <label>Secret key<input id="cKey" type="password" placeholder="24-character key" autocomplete="off"></label>
+        <button class="btn primary" id="connectBtn">Connect</button>
+        <p class="err" id="connectErr" hidden></p>
+        <div class="divider"><span>or</span></div>
+        <button class="btn" id="demoBtn">Try with demo data</button>
+        <p class="tiny muted">On a second phone, open the <b>setup link</b> from Settings on your first phone and it connects automatically.</p>
+      </div>
+    </section>
+
+    <!-- Overview -->
+    <section class="view" id="view-overview" hidden>
+      <div class="hero card">
+        <div class="hero-label">Spent in <span id="heroMonth"></span></div>
+        <div class="hero-value" id="heroSpent">₹0</div>
+        <div class="hero-sub" id="heroDelta"></div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><div class="tile-label">Received</div><div class="tile-value" id="tReceived">—</div></div>
+        <div class="tile"><div class="tile-label">Net</div><div class="tile-value" id="tNet">—</div></div>
+        <div class="tile"><div class="tile-label">Avg / day</div><div class="tile-value" id="tAvg">—</div></div>
+        <div class="tile"><div class="tile-label">Transactions</div><div class="tile-value" id="tCount">—</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Daily spending</h2><button class="link" data-table="daily">Table</button></div>
+        <div class="chart" id="dailyChart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>By category</h2><button class="link" id="editBudgets">Budgets</button></div>
+        <div id="catList" class="bars"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Top merchants</h2></div>
+        <div id="merchantList" class="bars"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Last 6 months</h2><button class="link" data-table="monthly">Table</button></div>
+        <div class="chart" id="monthlyChart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Recent</h2><button class="link" data-goto="tx">See all</button></div>
+        <div id="recentList" class="tx-list"></div>
+      </div>
+    </section>
+
+    <!-- Transactions -->
+    <section class="view" id="view-tx" hidden>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search merchant, note, bank…">
+        <div class="filter-row">
+          <div class="seg" id="typeSeg">
+            <button data-v="all" class="on">All</button><button data-v="debit">Spent</button><button data-v="credit">Received</button>
+          </div>
+          <select id="catFilter"><option value="">All categories</option></select>
+        </div>
+      </div>
+      <div class="tx-summary muted" id="txSummary"></div>
+      <div id="txList" class="tx-list grouped"></div>
+    </section>
+
+    <!-- Review -->
+    <section class="view" id="view-review" hidden>
+      <div class="card">
+        <h2>Needs review</h2>
+        <p class="muted small">Messages that look like money but couldn't be read automatically. Add them as a transaction or dismiss.</p>
+      </div>
+      <div id="reviewList"></div>
+    </section>
+
+    <!-- Settings -->
+    <section class="view" id="view-settings" hidden>
+      <div class="card">
+        <h2>Connection</h2>
+        <p class="small muted" id="connInfo"></p>
+        <button class="btn" id="copySetupLink">Copy setup link for another phone</button>
+        <p class="tiny muted">Open that link on your Android (or any) phone to see the same expenses. It contains your secret key — only send it to yourself.</p>
+        <button class="btn danger-outline" id="disconnectBtn">Disconnect this device</button>
+      </div>
+      <div class="card">
+        <h2>Gmail bank alerts</h2>
+        <p class="small muted" id="gmailInfo"></p>
+        <div class="row-btns">
+          <button class="btn" id="scanGmail">Scan now</button>
+          <select id="importMonths"><option value="3">3 months</option><option value="6" selected>6 months</option><option value="12">12 months</option></select>
+          <button class="btn" id="importGmail">Import history</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Export</h2>
+        <div class="row-btns">
+          <button class="btn" id="exportMonth">This month (Excel/CSV)</button>
+          <button class="btn" id="exportAll">Everything</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Options</h2>
+        <label class="check"><input type="checkbox" id="optCardBill" checked><span>Leave credit card bill payments out of totals <span class="tiny muted">(your card spends are already counted)</span></span></label>
+        <label class="check"><input type="checkbox" id="optTransfers"><span>Leave transfers to people out of totals</span></label>
+        <label>Theme
+          <select id="optTheme"><option value="">Match phone</option><option value="light">Light</option><option value="dark">Dark</option></select>
+        </label>
+      </div>
+      <p class="tiny muted center">Your data lives only in your own Google Sheet. This page stores your key on this device only.</p>
+    </section>
+  </main>
+
+  <button class="fab" id="addBtn" aria-label="Add expense" hidden>＋</button>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button data-view="overview" class="on"><span>◔</span>Overview</button>
+    <button data-view="tx"><span>☰</span>Transactions</button>
+    <button data-view="review"><span>⚑</span>Review<b class="badge" id="reviewBadge" hidden></b></button>
+    <button data-view="settings"><span>⚙</span>Settings</button>
+  </nav>
+</div>
+
+<!-- Bottom sheet -->
+<div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden>
+  <div class="sheet-grip"></div>
+  <div id="sheetBody"></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<div class="tooltip" id="tooltip" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+// Mock Google services and exercise doPost end to end.
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+function Sheet(name){this.name=name;this.rows=[];}
+Sheet.prototype={getLastRow(){return this.rows.length},appendRow(r){this.rows.push(r.slice())},
+ getRange(r,c,nr,nc){const sh=this;nr=nr||1;nc=nc||1;return{
+  setValues(v){v.forEach((row,i)=>{sh.rows[r-1+i]=sh.rows[r-1+i]||[];row.forEach((x,j)=>sh.rows[r-1+i][c-1+j]=x)});return this},
+  setFontWeight(){return this},
+  getValues(){const o=[];for(let i=0;i<nr;i++){const row=[];for(let j=0;j<nc;j++)row.push((sh.rows[r-1+i]||[])[c-1+j]??'');o.push(row)}return o},
+  setValue(v){sh.rows[r-1]=sh.rows[r-1]||[];sh.rows[r-1][c-1]=v},
+  clearContent(){for(let j=0;j<nc;j++)sh.rows[r-1][c-1+j]=''}}},
+ setFrozenRows(){},deleteRow(r){this.rows.splice(r-1,1)}};
+const sheets={};const ss={getId:()=>'X',getSheetByName:n=>sheets[n],insertSheet:n=>(sheets[n]=new Sheet(n))};
+const props={};let uuid=0;
+const ctx={console,JSON,Date,Math,
+ SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:()=>ss},
+ PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperty:(k,v)=>props[k]=v})},
+ Utilities:{getUuid:()=>('u'+(uuid++)).padEnd(12,'0')+'-x-y'},
+ ScriptApp:{getProjectTriggers:()=>[],newTrigger:()=>({timeBased:()=>({everyHours:()=>({create(){}}),after:()=>({create(){}})})}),deleteTrigger(){}},
+ GmailApp:{search:()=>[]},Logger:{log(){}},
+ LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
+ ContentService:{MimeType:{JSON:'json'},createTextOutput:t=>({setMimeType(){return JSON.parse(t)}})}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync(__dirname+'/../apps-script/Code.gs','utf8'),ctx);
+ctx.setup();
+const key=props.API_KEY;
+const post=b=>ctx.doPost({postData:{contents:JSON.stringify(b)}});
+assert.equal(post({key:'bad',action:'list'}).ok,false);
+let r=post({key,action:'sms',text:'Sent Rs.250.00 From HDFC Bank A/C *1234 To ZOMATO LTD On 12/12/26 Ref 434598765432 Not You?'});
+assert.equal(r.result,'added');
+r=post({key,action:'sms',text:'Sent Rs.250.00 From HDFC Bank A/C *1234 To ZOMATO LTD On 12/12/26 Ref 434598765432 Not You?'});
+assert.equal(r.result,'duplicate');
+r=post({key,action:'sms',text:'Hey are you coming?'}); assert.equal(r.result,'ignored');
+r=post({key,action:'sms',text:'Your a/c XX1234 is debited for Rs 2,499 towards SI ref 88231.'}); console.log('SI msg ->',r.result, r.tx&&r.tx.merchant);
+r=post({key,action:'sms',text:'Txn alert: Rs 999 paid on 12-12 hmm weird format'}); console.log('weird ->',r.result);
+let l=post({key,action:'list'}); console.log('tx count',l.transactions.length,'review',l.review.length);
+const id=l.transactions[0].id;
+l=post({key,action:'update',id,fields:{category:'Shopping'},remember:true}); assert.equal(l.transactions[0].category,'Shopping');
+post({key,action:'sms',text:'Sent Rs.400.00 From HDFC Bank A/C *1234 To ZOMATO LTD On 13/12/26 Ref 434598765999'});
+l=post({key,action:'list'}); console.log('rule applied to new zomato tx:',l.transactions.map(t=>t.merchant+':'+t.category).join(', '));
+l=post({key,action:'setBudgets',budgets:{Shopping:5000}}); assert.equal(l.budgets.Shopping,5000);
+l=post({key,action:'add',amount:120,merchant:'chai stall',category:'Food & Dining'}); assert.equal(l.transactions.at(-1).source,'Manual');
+l=post({key,action:'delete',id}); console.log('after delete',l.transactions.length);
+if(l.review.length){l=post({key,action:'dismissReview',row:l.review[0].row});console.log('review after dismiss',l.review.length);}
+console.log('ALL OK');
