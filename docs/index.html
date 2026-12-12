@@ -106,6 +106,7 @@
       <div class="card">
         <h2>Needs review</h2>
         <p class="muted small">Messages that look like money but couldn't be read automatically. Add them as a transaction or dismiss.</p>
+        <button class="btn danger-outline" id="clearReview" hidden>Dismiss all</button>
       </div>
       <div id="reviewList"></div>
     </section>
@@ -127,6 +128,8 @@
           <select id="importMonths"><option value="3">3 months</option><option value="6" selected>6 months</option><option value="12">12 months</option></select>
           <button class="btn" id="importGmail">Import history</button>
         </div>
+        <button class="btn" id="redoImport">Redo import with latest rules</button>
+        <p class="tiny muted">Removes the transactions that came from Gmail and imports them again. Use this after the script is updated. SMS and manual entries are kept.</p>
       </div>
       <div class="card">
         <h2>Export</h2>

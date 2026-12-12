@@ -33,7 +33,7 @@ function normCurrency_(c) {
 var CATEGORIES = ['Food & Dining', 'Groceries', 'Shopping', 'Transport', 'Fuel', 'Bills & Utilities',
   'Entertainment', 'Health', 'Travel', 'Rent & Housing', 'Education', 'Investments', 'EMI & Loans',
   'Insurance', 'Credit Card Bill', 'Cash Withdrawal', 'Transfers', 'Personal Care', 'Gifts & Donations',
-  'Income', 'Refund', 'Other'];
+  'Income', 'Refund', 'Own Transfer', 'Other'];
 
 var CATEGORY_KEYWORDS = [
   ['Food & Dining', ['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'dominos', 'domino', 'mcdonald', 'kfc', 'starbucks',
@@ -65,7 +65,7 @@ var CATEGORY_KEYWORDS = [
   ['Investments', ['zerodha', 'groww', 'upstox', 'angel one', 'angelone', 'kuvera', 'coin', 'mutual fund', 'mf ', 'sip', 'nps',
     'ppf', 'smallcase', 'indmoney', 'paytm money', 'etmoney', 'icici direct', 'hdfc securities', 'clearing corp', 'iccl', 'nsccl',
     'bse ltd', 'nse', 'sarwa', 'interactive brokers', 'ibkr', 'baraka', 'etoro', 'stake', 'dfm', 'adx']],
-  ['EMI & Loans', ['emi', 'loan', 'bajaj finance', 'bajaj finserv', 'home credit', 'nach', 'ecs', 'cred emi', 'lazypay',
+  ['EMI & Loans', ['emi', 'loan', 'loans', 'finance', 'nbad loans', 'auto loan', 'personal loan', 'bajaj finance', 'bajaj finserv', 'home credit', 'nach', 'ecs', 'cred emi', 'lazypay',
     'simpl', 'zestmoney']],
   ['Insurance', ['lic', 'insurance', 'policy', 'policybazaar', 'acko', 'digit', 'hdfc life', 'icici pru', 'max life',
     'star health', 'care health', 'niva bupa', 'tata aig', 'sbi life', 'axa', 'gig', 'orient', 'oman insurance', 'sukoon', 'daman', 'tokio marine']],
@@ -192,6 +192,8 @@ function doPost(e) {
       case 'delete': return json_(deleteTx_(body.id));
       case 'setBudgets': return json_(setSetting_('budgets', JSON.stringify(body.budgets || {})));
       case 'dismissReview': return json_(dismissReview_(body.row));
+      case 'clearReview': return json_(clearReview_());
+      case 'redoGmailImport': redoGmailImport_(body.months); return json_(listAll_());
       case 'reviewToTx': return json_(reviewToTx_(body));
       case 'scanGmail': scanGmailRecent(); return json_(listAll_());
       case 'startGmailImport': return json_(startGmailImport_(body.months));
@@ -229,7 +231,7 @@ function handleSms_(body) {
 function recordText_(text, when, source, sender, msgId, cache) {
   var parsed = parseTransaction(text, sender);
   if (!parsed) {
-    if (looksFinancial_(text)) {
+    if (looksFinancial_(text) && (source !== 'Email' || looksLikeAlert_(text))) {
       ss_().getSheetByName(SHEET_REVIEW).appendRow([when, source, text.slice(0, 1000), msgId || '']);
       return { status: 'review' };
     }
@@ -241,27 +243,94 @@ function recordText_(text, when, source, sender, msgId, cache) {
   if (dup) return { status: 'duplicate', tx: dup };
 
   var rules = cache ? cache.rules : readRules_();
+  var myNames = cache && cache.myNames ? cache.myNames : readMyNames_();
+  var own = isOwnName_(parsed.merchant, myNames);
   var tx = {
     id: Utilities.getUuid().slice(0, 8) + when.getTime().toString(36),
     date: when,
     type: parsed.type,
     amount: parsed.amount,
     merchant: parsed.merchant,
-    category: categorize(parsed, rules),
+    category: own ? 'Own Transfer' : categorize(parsed, rules),
     mode: parsed.mode,
     bank: parsed.bank,
     account: parsed.account,
     ref: parsed.ref,
     source: source,
-    ignored: false,
+    ignored: own,
     note: '',
     raw: text.slice(0, 1000),
     msgId: msgId || '',
     currency: parsed.currency || homeCurrency_()
   };
+  // Money leaving one of your accounts and arriving in another (same amount within 2 days)
+  // is a move between your own accounts, not spending or income.
+  var pair = findOwnTransferPair_(rows, tx, own);
+  if (pair) {
+    tx.category = 'Own Transfer'; tx.ignored = true;
+    if (pair.category !== 'Own Transfer' || !isTrue_(pair.ignored)) {
+      sh.getRange(pair._row, TX_HEADERS.indexOf('category') + 1).setValue('Own Transfer');
+      sh.getRange(pair._row, TX_HEADERS.indexOf('ignored') + 1).setValue(true);
+      pair.category = 'Own Transfer'; pair.ignored = true;
+    }
+  }
   sh.appendRow(TX_HEADERS.map(function (h) { return tx[h]; }));
+  tx._row = sh.getLastRow();
   rows.push(tx);
   return { status: 'added', tx: serializeTx_(tx) };
+}
+
+function isTrue_(v) { return v === true || v === 'TRUE' || v === 'true'; }
+
+function findOwnTransferPair_(rows, tx, own) {
+  var t = new Date(tx.date).getTime();
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var r = rows[i];
+    if (!r._row || r.type === tx.type || Number(r.amount) !== Number(tx.amount)) continue;
+    if ((r.currency || tx.currency) !== tx.currency) continue;
+    if (Math.abs(new Date(r.date).getTime() - t) > 2 * 24 * 3600 * 1000) continue;
+    if (r.source === 'Manual') continue;
+    // Pair only when one side is already known to be an own-account move, or both look like transfers.
+    var otherOwn = r.category === 'Own Transfer';
+    var bothTransfers = /transfer|ipp|aani|own account/i.test(String(r.raw) + ' ' + String(tx.raw));
+    var differentBanks = r.bank && tx.bank && r.bank !== tx.bank;
+    if (own || otherOwn || (bothTransfers && differentBanks && Number(tx.amount) >= 500)) return r;
+  }
+  return null;
+}
+
+/** Your own name(s), learned from bank email greetings ("Hi …", "Dear …"), stored in the Settings sheet. */
+function readMyNames_() {
+  return (getSetting_('myNames') || '').toLowerCase().split(/[,\s]+/).filter(function (w) { return w.length >= 3; });
+}
+
+function learnMyName_(text, cache) {
+  var m = /\b(?:hi|dear|hello)\s+(?:mr\.?|ms\.?|mrs\.?|dr\.?)?\s*([A-Za-z]+(?:\s+[A-Za-z]+){1,5})\s*,/i.exec(text);
+  if (!m) return;
+  var words = m[1].toLowerCase().split(/\s+/).filter(function (w) {
+    return w.length >= 3 && !/^(customer|valued|client|member|sir|madam|cardholder|user|team)$/.test(w);
+  });
+  if (words.length < 2) return;
+  var have = cache.myNames || readMyNames_();
+  var added = words.filter(function (w) { return have.indexOf(w) < 0; });
+  if (!added.length) return;
+  cache.myNames = have.concat(added);
+  setSettingRaw_('myNames', cache.myNames.join(' '));
+}
+
+function isOwnName_(merchant, myNames) {
+  if (!myNames || !myNames.length || !merchant) return false;
+  var words = String(merchant).toLowerCase().split(/[^a-z]+/).filter(function (w) { return w.length >= 3; });
+  var hits = words.filter(function (w) { return myNames.indexOf(w) >= 0; }).length;
+  return hits >= 2 || (hits >= 1 && words.length === 1 && myNames.indexOf(words[0]) >= 0 && words[0].length >= 5);
+}
+
+/** Emails only go to Review when they read like an alert about one transaction, not marketing. */
+function looksLikeAlert_(text) {
+  var t = String(text).toLowerCase();
+  if (/(wasn'?t successful|unsuccessful|failed|saving(s)? space|reopened)/.test(t)) return false;
+  if (/\b(win|earn|offer|offers|cashback|campaign|apply now|save up to|get aed|rewards?|exclusive|discount|% off|sale|newsletter|webinar|terms and conditions|interest rate|profit rate)\b/.test(t)) return false;
+  return /(is debited|was debited|has been debited|is credited|was credited|has been credited|debited (with|for|by)|credited (with|for|by)|was used|purchase of|transaction (alert|notification)|payment of .{0,40}(received|made)|transfer (is|was|has been) (successful|processed)|refund)/.test(t);
 }
 
 function looksFinancial_(text) {
@@ -280,14 +349,17 @@ function parseTransaction(text, sender) {
 
   // Not transactions
   if (/\botp\b|one[- ]time password|verification code|\bcode is\b|\bpin is\b/.test(low)) return null;
-  if (/cashback (of )?up ?to|t ?& ?c'?s? apply|terms (and|&) conditions apply|\benjoy\b|\d+% (off|cashback|discount)|click here|https?:\/\/|www\./.test(low) && !/(debited|credited|spent|used for|purchase of|withdrawn|deducted)/.test(low)) return null;
+  // Moves inside your own savings / deposits are not spending
+  if (/saving(s)? space|fixed saving|savings pot|term deposit (opened|booked|matured|renewed)|fixed deposit (opened|booked|matured|renewed)|has been reopened|beneficiary (has been )?(successfully )?added|closure request|card (has been )?(activated|blocked|closed)/.test(low)) return null;
+  if (/wasn'?t successful|was not successful|transfer (request )?(has )?failed|credited back to your account as/.test(low)) return null;
+  if (/cashback (of )?up ?to|\bearn\b|\bwin\b|campaign|rewarding|noon credits|bonus|offer|\bt ?& ?c'?s? apply|terms (and|&) conditions apply|\benjoy\b|\d+% (off|cashback|discount)|click here|https?:\/\/|www\./.test(low) && !/(debited|credited|spent|used for|purchase of|withdrawn|deducted)/.test(low)) return null;
   if (/will be (debited|charged|deducted)|is due|due date|min(imum)?\.? amt|minimum amount|amount due|total due|has requested|collect request|requested money|request of|e-?statement|statement (for|of|is)|pre-?approved|eligible for|apply now|get (a |an )?(loan|credit)|offer|cashback of up to|win |reward points? (balance|earned)|mandate (created|registered|set up)|auto ?pay (set|registered|created)|declined|failed|unsuccessful|could not be|reversed due to|insufficient/.test(low)) {
     // "reversal / refund" credits are handled below; declined / failed are skipped
     if (!/refund|reversal|reversed/.test(low) || /declined|failed|unsuccessful|could not be|insufficient/.test(low)) return null;
   }
 
   // Debit / credit keyword (first one wins)
-  var debitRe = /\b(debited|debit(?:ed)? (?:of|for|by|with)|spent|sent|paid|withdrawn|withdrawal|purchase|deducted|charged|dr\b|transferred to|payment of|txn of|used (?:at|for))/i;
+  var debitRe = /\b(transfer (?:request )?(?:has been |was |is )?(?:processed|successful|initiated)|your transfer is successful|local transfer|money transfer|repayment of|repayment done|debited|debit(?:ed)? (?:of|for|by|with)|spent|sent|paid|withdrawn|withdrawal|purchase|deducted|charged|dr\b|transferred to|payment of|txn of|used (?:at|for))/i;
   var creditRe = /\b(credited|credit(?:ed)? (?:of|for|by|with)|received|deposited|refund(?:ed)?|reversal|reversed|cr\b(?![. ]*(card|limit|lmt|crd))|added to)/i;
   var dm = debitRe.exec(t), cm = creditRe.exec(t);
   // "Transaction of AED 50 on your card" is a debit unless the message says credited
@@ -297,7 +369,7 @@ function parseTransaction(text, sender) {
   if (dm && cm) type = dm.index <= cm.index ? 'debit' : 'credit';
   else type = dm ? 'debit' : 'credit';
   // "Your card ... payment of Rs X received" -> credit to card = card bill payment, treat as credit
-  var cardPayment = /(payment|paid).{0,60}(received|credited).{0,40}\bcard\b|\bcard\b.{0,40}payment.{0,40}(received|credited)|thank you for (the |your )?payment.{0,60}\bcard\b|received towards your .{0,20}card/i.test(t);
+  var cardPayment = /credit repayment|repayment done|card repayment|payment of .{0,40}towards your credit card|card bill payment|(payment|paid).{0,60}(received|credited).{0,40}\bcard\b|\bcard\b.{0,40}payment.{0,40}(received|credited)|thank you for (the |your )?payment.{0,60}\bcard\b|received towards your .{0,20}card/i.test(t);
   if (cardPayment) type = 'credit';
 
   // Amount
@@ -355,6 +427,9 @@ function pickAmount_(t) {
 
 function extractMerchant_(t, type) {
   var pats = [
+    /credited with .{0,30}?\bfor\s+([A-Za-z][A-Za-z ]{2,40}?)(?=\s*\(|[.,;]|$)/i,
+    /reference id\s+([a-z][a-z.' ]{2,40}?)\s+[0-9x]{4,}/i,
+    /\bbeneficiary(?: name)?\s*:?\s+([A-Za-z][A-Za-z.' ]{2,40}?)(?=\s+(?:account|iban|a\/c|ref|amount|on|\d)\b|[.,;:|]|$)/i,
     /UPI\/(?:P2M|P2A|DR|CR|MOB|PAY|COLLECT)?\/?\d{6,}\/([^\/\n]{2,40}?)(?=\s+(?:not|on|ref|avl|bal|call)\b|\/|[.,;]|$)/i,
     /;\s*([A-Za-z0-9&.' \-]{2,40}?)\s+credited\b/i,
     /\bVPA\s+([a-z0-9.\-_]+@[a-z0-9]+)(?:\s+([A-Z][A-Z0-9&.' ]{1,30}?)(?=\s+on\b|[.,;]|$))?/,
@@ -364,7 +439,7 @@ function extractMerchant_(t, type) {
     /\bat\s+([A-Za-z0-9&.'*@_\- ]{2,40}?)(?=\s+(?:on|via|ref|txn|using|with|for|is|was|avl|available|card|\d{1,2}[-\/])\b|[.,;:]|$)/i,
     /\b(?:sent|paid|transferred|payment)\b.{0,40}?\bto\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|from|a\/c|ac|not|using|\d{1,2}[-\/])\b|[.,;:]|$)/i,
     /\bto\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not|using|\d{1,2}[-\/])\b|[.,;:]|$)/i,
-    /\bfor\s+([A-Z][A-Z0-9&.'\- ]{2,40}?)(?=\s+(?:on|account|acct|a\/c|ref)\b|[.,;]|$)/,
+    /\bfor\s+(?!(?:AED|USD|EUR|GBP|INR|RS|SAR)\b)([A-Z][A-Z0-9&.'\- ]{2,40}?)(?=\s+(?:on|account|acct|a\/c|ref)\b|[.,;]|$)/,
     /\btowards\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not)\b|[.,;:]|$)/i,
     /\bInfo:?\s*([A-Za-z0-9&.'@_\-\/ ]{2,40}?)(?=[.,;]|\s+(?:avl|bal|ref)|$)/i,
     /\b(?:from|by)\s+([A-Za-z0-9&.'@_\- ]{2,40}?)(?=\s+(?:on|via|ref|upi|not|a\/c|has|have|is|was|were|into|to|for|\d{1,2}[-\/]|\d{1,2}[-\/])\b|[.,;:]|$)/i
@@ -379,6 +454,7 @@ function extractMerchant_(t, type) {
     if (!v || !/[a-z]{2}/i.test(v)) continue;
     if (/^(your|you|a\/?c|ac|account|card|bank|the|us|beneficiary|si|ref|nach|ecs|mandate|xx+\d*|\*+\d*|\d+)$/i.test(v)) continue;
     if (/^(your )?(a\/?c|account|card)\b/i.test(v)) continue;
+    if (/online banking|mobile banking|mobile app|details|customer care|call us/i.test(v)) continue;
     if (/hdfc bank|icici bank|sbi|axis bank|kotak/i.test(v) && v.split(' ').length <= 3 && i >= 4) continue;
     return v;
   }
@@ -617,8 +693,45 @@ function deleteTx_(id) {
 function dismissReview_(row) {
   var sh = ss_().getSheetByName(SHEET_REVIEW);
   row = Number(row);
-  if (row >= 2 && row <= sh.getLastRow()) sh.getRange(row, 1, 1, 4).clearContent();
+  if (row >= 2 && row <= sh.getLastRow()) {
+    rememberDismissed_([sh.getRange(row, 4).getValue()]);
+    sh.getRange(row, 1, 1, 4).clearContent();
+  }
   return listAll_();
+}
+
+function clearReview_() {
+  var sh = ss_().getSheetByName(SHEET_REVIEW);
+  var n = sh.getLastRow();
+  if (n >= 2) {
+    rememberDismissed_(sh.getRange(2, 4, n - 1, 1).getValues().map(function (r) { return r[0]; }));
+    sh.deleteRows(2, n - 1);
+  }
+  return listAll_();
+}
+
+/** Email ids you dismissed, so the hourly scan doesn't bring them back. Keeps the latest 3000. */
+function rememberDismissed_(ids) {
+  ids = ids.filter(String);
+  if (!ids.length) return;
+  var list = (getSetting_('dismissedMsgs') || '').split(',').filter(String).concat(ids);
+  setSettingRaw_('dismissedMsgs', list.slice(-3000).join(','));
+}
+
+/** Removes everything that came from Gmail (and its Review items), then imports again with the latest rules. */
+function redoGmailImport_(months) {
+  var ss = ss_();
+  var sh = ss.getSheetByName(SHEET_TX);
+  var rows = readTx_(sh);
+  for (var i = rows.length - 1; i >= 0; i--) if (rows[i].source === 'Email') sh.deleteRow(rows[i]._row);
+  var rev = ss.getSheetByName(SHEET_REVIEW);
+  var n = rev.getLastRow();
+  if (n >= 2) {
+    var vals = rev.getRange(2, 1, n - 1, 4).getValues();
+    for (var j = vals.length - 1; j >= 0; j--) if (vals[j][1] === 'Email' || !vals[j][2]) rev.deleteRow(j + 2);
+  }
+  setSettingRaw_('dismissedMsgs', '');
+  return startGmailImport_(months);
 }
 
 function reviewToTx_(body) {
@@ -651,6 +764,16 @@ function getSetting_(k) {
   return '';
 }
 
+function setSettingRaw_(k, v) {
+  var sh = ss_().getSheetByName(SHEET_SETTINGS);
+  var n = sh.getLastRow();
+  if (n >= 2) {
+    var vals = sh.getRange(2, 1, n - 1, 1).getValues();
+    for (var i = 0; i < vals.length; i++) if (vals[i][0] === k) { sh.getRange(i + 2, 2).setValue(v); return; }
+  }
+  sh.appendRow([k, v]);
+}
+
 function setSetting_(k, v) {
   var sh = ss_().getSheetByName(SHEET_SETTINGS);
   var n = sh.getLastRow();
@@ -670,8 +793,8 @@ function gmailQuery_(newer) {
   var extra = (getSetting_('gmailSenders') || '').split(/[,\s]+/).filter(String);
   var senders = GMAIL_DEFAULT_SENDERS.concat(extra);
   return 'from:(' + senders.join(' OR ') + ') ' +
-    '(debited OR credited OR spent OR "transaction" OR txn OR UPI OR withdrawn OR "sent" OR "paid" OR purchase OR "used for" OR AED) ' +
-    '-subject:(statement OR OTP OR offer) ' + (newer || '');
+    '(debited OR credited OR spent OR "transaction" OR txn OR UPI OR withdrawn OR "sent" OR "paid" OR purchase OR "used for" OR transfer OR repayment OR refund) ' +
+    '-subject:(statement OR OTP OR offer OR offers OR win OR earn OR cashback OR rewards OR sale OR save OR newsletter) -category:promotions ' + (newer || '');
 }
 
 /** Hourly trigger: look at bank emails from the last 2 days. */
@@ -721,15 +844,20 @@ function continueGmailImport() {
 function processGmail_(query, start, max) {
   var threads = GmailApp.search(query, start, max);
   var sh = ss_().getSheetByName(SHEET_TX);
-  var cache = { rows: readTx_(sh), rules: readRules_() };
+  var cache = { rows: readTx_(sh), rules: readRules_(), myNames: readMyNames_() };
   var seen = {};
   cache.rows.forEach(function (r) { if (r.msgId) seen[r.msgId] = true; });
+  var rev = ss_().getSheetByName(SHEET_REVIEW);
+  if (rev.getLastRow() >= 2) rev.getRange(2, 4, rev.getLastRow() - 1, 1).getValues().forEach(function (r) { if (r[0]) seen[r[0]] = true; });
+  var dismissed = (getSetting_('dismissedMsgs') || '').split(',');
+  dismissed.forEach(function (id) { if (id) seen[id] = true; });
   var added = 0;
   threads.forEach(function (th) {
     th.getMessages().forEach(function (msg) {
       var id = msg.getId();
       if (seen[id]) return;
-      var body = (msg.getPlainBody() || '').replace(/\s+/g, ' ');
+      var body = cleanEmail_(msg.getPlainBody() || '');
+      learnMyName_(body, cache);
       var text = (msg.getSubject() + '. ' + trimEmail_(body)).slice(0, 1200);
       var res = recordText_(text, msg.getDate(), 'Email', msg.getFrom(), id, cache);
       if (res.status === 'added') added++;
@@ -739,9 +867,20 @@ function processGmail_(query, start, max) {
   return { threads: threads.length, added: added };
 }
 
+/** Bank emails arrive as tables and links; turn them into one plain sentence-like line. */
+function cleanEmail_(body) {
+  return String(body)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')      // markdown links -> text
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\u0600-\u06FF]+/g, ' ')             // Arabic copy of the same text
+    .replace(/[|#*_>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function trimEmail_(body) {
   // Keep the part around the transaction sentence; drop greetings and footers.
-  var i = body.search(/(debited|credited|spent|withdrawn|sent|paid|transaction|txn)/i);
+  var i = body.search(/(debited|credited|spent|withdrawn|was used|purchase of|payment of|transfer request|repayment|refund|transaction|txn)/i);
   if (i < 0) return body.slice(0, 600);
   return body.slice(Math.max(0, i - 200), i + 500);
 }

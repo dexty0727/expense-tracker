@@ -8,7 +8,7 @@
     'Bills & Utilities': '💡', 'Entertainment': '🎬', 'Health': '💊', 'Travel': '✈️', 'Rent & Housing': '🏠',
     'Education': '📚', 'Investments': '📈', 'EMI & Loans': '🏦', 'Insurance': '🛡️', 'Credit Card Bill': '💳',
     'Cash Withdrawal': '🏧', 'Transfers': '🔁', 'Personal Care': '💇', 'Gifts & Donations': '🎁',
-    'Income': '💰', 'Refund': '↩️', 'Other': '📦'
+    'Income': '💰', 'Refund': '↩️', 'Own Transfer': '⇄', 'Other': '📦'
   };
   var DEFAULT_CATS = Object.keys(ICONS);
 
@@ -309,6 +309,7 @@
 
   function renderReview() {
     var items = (state.data && state.data.review) || [];
+    $('clearReview').hidden = items.length < 2;
     $('reviewList').innerHTML = items.length ? items.map(function (r) {
       return '<div class="review-item" data-row="' + r.row + '"><div class="when">' + esc(r.source) + ' · ' + new Date(r.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '</div>' +
         '<div class="txt">' + esc(r.text) + '</div><div class="row-btns"><button class="btn" data-act="add">Add as transaction</button><button class="btn" data-act="dismiss">Dismiss</button></div></div>';
@@ -528,7 +529,7 @@
 
   function openBudgets() {
     var budgets = (state.data && state.data.budgets) || {};
-    var spendCats = cats().filter(function (c) { return ['Income', 'Refund', 'Credit Card Bill'].indexOf(c) < 0; });
+    var spendCats = cats().filter(function (c) { return ['Income', 'Refund', 'Credit Card Bill', 'Own Transfer'].indexOf(c) < 0; });
     openSheet('<h3>Monthly budgets</h3><p class="small muted">Leave blank for no budget. Budgets sync across your phones.</p>' +
       spendCats.map(function (c) {
         return '<div class="budget-row"><span>' + icon(c) + '</span><span>' + esc(c) + '</span><input type="number" inputmode="numeric" data-c="' + esc(c) + '" value="' + (budgets[c] || '') + '" placeholder="₹"></div>';
@@ -637,6 +638,8 @@
     if (action === 'delete') demo.transactions = demo.transactions.filter(function (x) { return x.id !== p.id; });
     if (action === 'setBudgets') demo.budgets = p.budgets;
     if (action === 'setHomeCurrency') demo.homeCurrency = p.currency;
+    if (action === 'clearReview') demo.review = [];
+    if (action === 'redoGmailImport') demo.gmailImport = JSON.stringify({ months: p.months, added: 0, done: false });
     if (action === 'dismissReview') demo.review = demo.review.filter(function (r) { return r.row !== p.row; });
     if (action === 'reviewToTx') { demoApi('add', p); demo.review = demo.review.filter(function (r) { return r.row !== p.row; }); }
     if (action === 'startGmailImport') demo.gmailImport = JSON.stringify({ months: p.months, added: 0, done: false });
@@ -743,6 +746,15 @@
     $('importGmail').onclick = function () {
       var m = $('importMonths').value;
       refresh('startGmailImport', { months: +m }, 'Import started — runs in the background, pull to refresh in a few minutes').catch(function () {});
+    };
+    $('clearReview').onclick = function () {
+      if (!confirm('Dismiss all ' + ((state.data && state.data.review) || []).length + ' messages in Review? They won\'t come back.')) return;
+      refresh('clearReview', null, 'Review cleared').catch(function () {});
+    };
+    $('redoImport').onclick = function () {
+      var m = $('importMonths').value;
+      if (!confirm('Remove the transactions that came from Gmail and import the last ' + m + ' months again? SMS and manual entries are kept.')) return;
+      refresh('redoGmailImport', { months: +m }, 'Re-import started. Check back in 10–20 minutes').catch(function () {});
     };
     $('exportMonth').onclick = function () { exportCsv(true); };
     $('exportAll').onclick = function () { exportCsv(false); };

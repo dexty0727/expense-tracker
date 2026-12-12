@@ -8,7 +8,7 @@ Sheet.prototype={getLastRow(){return this.rows.length},getLastColumn(){return (t
   getValues(){const o=[];for(let i=0;i<nr;i++){const row=[];for(let j=0;j<nc;j++)row.push((sh.rows[r-1+i]||[])[c-1+j]??'');o.push(row)}return o},
   setValue(v){sh.rows[r-1]=sh.rows[r-1]||[];sh.rows[r-1][c-1]=v},
   clearContent(){for(let j=0;j<nc;j++)sh.rows[r-1][c-1+j]=''}}},
- setFrozenRows(){},deleteRow(r){this.rows.splice(r-1,1)}};
+ setFrozenRows(){},deleteRow(r){this.rows.splice(r-1,1)},deleteRows(r,n){this.rows.splice(r-1,n)}};
 const sheets={};const ss={getId:()=>'X',getSheetByName:n=>sheets[n],insertSheet:n=>(sheets[n]=new Sheet(n))};
 const props={};let uuid=0;
 const ctx={console,JSON,Date,Math,
@@ -49,3 +49,25 @@ r=post({key,action:'sms',text:'Purchase of AED 45.50 with Debit Card ending 1234
 console.log('pasted ->',r.result,r.tx.date,r.tx.merchant);
 r=post({key,action:'sms',text:'Purchase of AED 45.50 with Debit Card ending 1234 at CARREFOUR CITY CENTRE, DUBAI.',date:'2026-12-10T09:31:00.000Z'});
 console.log('pasted again ->',r.result);
+// Own-account transfer: learn name from a greeting, then Wio -> Mashreq move should be excluded on both sides
+const cache={rows:ctx.readTx_(),rules:{},myNames:ctx.readMyNames_()};
+ctx.learnMyName_('Hi JOHN SMITH, Your local transfer request has been processed',cache);
+console.log('learned names:',ctx.readMyNames_().join(' '));
+let a=ctx.recordText_("Your local transfer was processed. Your transfer is successful Hi JOHN SMITH, Your local transfer request has been processed Amount AED 2,340 To Account Reference ID john smith 39XXXX0002 LN100000 This was processed",new Date('2026-11-19T04:41:00Z'),'Email','communications@mail.wio.io','m1');
+let b=ctx.recordText_("Transaction Notification. Your AC No:XXXXXXXX0001 is credited with AED 2340.00 for Aani Instant Payments (Local IPP Transfer).",new Date('2026-11-19T04:45:00Z'),'Email','MashreqAlerts@mashreq.com','m2');
+l=post({key,action:'list'});
+const pairTx=l.transactions.filter(t=>t.amount===2340);
+console.log('own transfer pair:',pairTx.map(t=>t.type+':'+t.category+':ignored='+t.ignored).join(' | '));
+assert(pairTx.length===2 && pairTx.every(t=>t.category==='Own Transfer'&&t.ignored));
+// Review clear + dismissed memory
+ctx.recordText_('Transaction alert: your account was debited AED 77 somewhere weird',new Date(),'Email','x@adcb.com','m3');
+l=post({key,action:'list'}); const before=l.review.length;
+l=post({key,action:'clearReview'}); console.log('review',before,'->',l.review.length,'dismissed:',ctx.getSetting_('dismissedMsgs'));
+console.log('OWN TRANSFER + REVIEW OK');
+ctx.ss_().getSheetByName('Review').appendRow([new Date(),'Email','some unreadable alert AED 5 debited ???','msgX']);
+ctx.ss_().getSheetByName('Review').appendRow([new Date(),'Email','another','msgY']);
+l=post({key,action:'list'}); const b2=l.review.length;
+l=post({key,action:'clearReview'}); console.log('review',b2,'->',l.review.length,'dismissed:',ctx.getSetting_('dismissedMsgs'));
+assert(l.review.length===0 && ctx.getSetting_('dismissedMsgs').includes('msgX'));
+l=post({key,action:'redoGmailImport',months:6}); console.log('after redo: email tx left =',l.transactions.filter(t=>t.source==='Email').length);
+console.log('CLEAR/REDO OK');
