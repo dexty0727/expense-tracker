@@ -225,9 +225,15 @@ function json_(o) {
 // ----------------------------------------------------------------------------
 
 function handleSms_(body) {
-  var text = String(body.text || body.message || '').trim();
+  var raw = body.text || body.message || body.content || body.body || body.sms || body.input || '';
+  // iOS can send the message as an object or a list; take whatever text is in it
+  if (typeof raw === 'object') raw = flattenText_(raw);
+  var text = String(raw).trim();
   if (!text) {
-    logSms_('(empty: the phone sent no message text; check that the request body uses Shortcut Input)', 'error', 'No SMS text received');
+    var seen = Object.keys(body).filter(function (k) { return k !== 'key'; }).map(function (k) {
+      return k + '=' + JSON.stringify(body[k]).slice(0, 60);
+    }).join(', ');
+    logSms_('(empty) Phone sent: ' + (seen || 'nothing besides the key'), 'error', 'No SMS text received');
     return { ok: false, error: 'No text' };
   }
   var when = body.date ? new Date(body.date) : new Date();
@@ -242,6 +248,13 @@ function handleSms_(body) {
   var t = res.tx;
   logSms_(text, res.status, t ? (t.currency || '') + ' ' + t.amount + ' ' + (t.merchant || '') : '');
   return { ok: true, result: res.status, tx: t || null };
+}
+
+function flattenText_(v) {
+  if (v == null) return '';
+  if (typeof v !== 'object') return String(v);
+  if (Array.isArray(v)) return v.map(flattenText_).join(' ');
+  return Object.keys(v).map(function (k) { return flattenText_(v[k]); }).join(' ');
 }
 
 /** Every SMS the phone sends is written to the "SMS Log" tab, so you can see that it arrived and what happened to it. */
