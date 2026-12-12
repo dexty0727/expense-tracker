@@ -219,7 +219,10 @@ function json_(o) {
 
 function handleSms_(body) {
   var text = String(body.text || body.message || '').trim();
-  if (!text) return { ok: false, error: 'No text' };
+  if (!text) {
+    logSms_('(empty: the phone sent no message text; check that the request body uses Shortcut Input)', 'error', 'No SMS text received');
+    return { ok: false, error: 'No text' };
+  }
   var when = body.date ? new Date(body.date) : new Date();
   if (isNaN(when.getTime())) when = new Date();
   var res;
