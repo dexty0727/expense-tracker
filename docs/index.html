@@ -3,11 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0A0A0C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Expenses">
 <meta name="robots" content="noindex">
 <title>Expenses</title>
@@ -48,26 +47,34 @@
 
     <!-- Overview -->
     <section class="view" id="view-overview" hidden>
+      <div class="scope"><div class="seg src-seg" role="group" aria-label="Source"><button data-src="all" class="on">All</button><button data-src="sms">SMS</button><button data-src="email">Gmail</button></div></div>
+      <div class="fchips" id="ovChips" hidden></div>
       <div class="hero card">
-        <div class="hero-label">Spent in <span id="heroMonth"></span></div>
-        <div class="hero-value" id="heroSpent">₹0</div>
+        <div class="hero-label" id="heroLabel"></div>
+        <div class="hero-value" id="heroSpent">0</div>
         <div class="hero-sub" id="heroDelta"></div>
+        <div class="hero-src" id="heroSource"></div>
       </div>
       <div class="tiles">
         <div class="tile"><div class="tile-label">Received</div><div class="tile-value" id="tReceived">—</div></div>
         <div class="tile"><div class="tile-label">Net</div><div class="tile-value" id="tNet">—</div></div>
-        <div class="tile"><div class="tile-label">Avg / day</div><div class="tile-value" id="tAvg">—</div></div>
+        <div class="tile"><div class="tile-label" id="tAvgLabel">Avg / day</div><div class="tile-value" id="tAvg">—</div></div>
         <div class="tile"><div class="tile-label">Transactions</div><div class="tile-value" id="tCount">—</div></div>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Daily spending</h2><button class="link" data-table="daily">Table</button></div>
+        <div class="card-head"><h2 id="dailyTitle">Daily spending</h2><button class="link" data-table="daily">Table</button></div>
         <div class="chart" id="dailyChart"></div>
+        <p class="hint">Tap a day to see only that day</p>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>By category</h2><button class="link" id="editBudgets">Budgets</button></div>
-        <div id="catList" class="bars"></div>
+        <div class="card-head"><h2 id="catTitle">By category</h2><button class="link" id="editBudgets">Budgets</button></div>
+        <div class="donut-wrap">
+          <div class="chart donut" id="catDonut"></div>
+          <div id="catList" class="bars legend"></div>
+        </div>
+        <p class="hint">Tap a slice or a category to filter the whole page</p>
       </div>
 
       <div class="card">
@@ -81,7 +88,7 @@
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Recent</h2><button class="link" data-goto="tx">See all</button></div>
+        <div class="card-head"><h2 id="recentTitle">Recent</h2><button class="link" data-goto="tx">See all</button></div>
         <div id="recentList" class="tx-list"></div>
       </div>
     </section>
@@ -89,6 +96,8 @@
     <!-- Transactions -->
     <section class="view" id="view-tx" hidden>
       <div class="filters">
+        <div class="scope"><div class="seg src-seg" role="group" aria-label="Source"><button data-src="all" class="on">All</button><button data-src="sms">SMS</button><button data-src="email">Gmail</button></div></div>
+        <div class="fchips" id="txChips" hidden></div>
         <input id="search" type="search" placeholder="Search merchant, note, bank…">
         <div class="filter-row">
           <div class="seg" id="typeSeg">
@@ -155,7 +164,7 @@
         </label>
         <p class="tiny muted">Spends in other currencies (e.g. USD online purchases) are added to totals using approximate rates, shown with ≈.</p>
         <label>Theme
-          <select id="optTheme"><option value="">Match phone</option><option value="light">Light</option><option value="dark">Dark</option></select>
+          <select id="optTheme"><option value="dark">Dark</option><option value="light">Light</option><option value="">Match phone</option></select>
         </label>
       </div>
       <p class="tiny muted center">Your data lives only in your own Google Sheet. This page stores your key on this device only.</p>

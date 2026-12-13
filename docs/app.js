@@ -15,8 +15,9 @@
   var state = {
     conn: load(LS_CONN, null),          // {url, key} or {demo:true}
     data: load(LS_CACHE, null),         // server payload
-    opts: Object.assign({ excludeCardBill: true, excludeTransfers: false, theme: '' }, load(LS_OPTS, {})),
+    opts: Object.assign({ excludeCardBill: true, excludeTransfers: false, theme: 'dark', source: 'all' }, load(LS_OPTS, {})),
     month: monthKey(new Date()),
+    day: 0,              // selected day of the month (0 = whole month)
     view: 'overview',
     typeFilter: 'all',
     catFilter: '',
@@ -25,6 +26,8 @@
   };
 
   var $ = function (id) { return document.getElementById(id); };
+  // One-time switch to the new dark look (still changeable in Settings)
+  if (!state.opts.look2) { state.opts.theme = 'dark'; state.opts.look2 = 1; save(LS_OPTS, state.opts); }
   // Approximate value of 1 unit in AED. Used only to add up spends made in other currencies.
   var RATES = { AED: 1, USD: 3.6725, EUR: 4.0, GBP: 4.7, INR: 0.0425, SAR: 0.979, QAR: 1.009, OMR: 9.54, KWD: 11.95,
     BHD: 9.74, PKR: 0.0131, PHP: 0.0635, EGP: 0.075, LKR: 0.0123, NPR: 0.0266, CAD: 2.65, AUD: 2.4, SGD: 2.8,
@@ -97,7 +100,7 @@
   function refresh(action, payload, msg) {
     setBusy(true);
     return api(action || 'list', payload).then(function (j) {
-      if (j.transactions) { state.data = j; save(LS_CACHE, j); }
+      if (j.transactions) { if (!state.data) state.anim = true; state.data = j; save(LS_CACHE, j); }
       setBusy(false, 'ok');
       render();
       if (msg) toast(typeof msg === 'function' ? msg(j) : msg);
@@ -132,11 +135,54 @@
   }
 
   function inMonth(t, key) { return monthKey(new Date(t.date)) === key; }
+  function daysIn(key) { return new Date(+key.slice(0, 4), +key.slice(5), 0).getDate(); }
+  function dayDate(d) { return new Date(+state.month.slice(0, 4), +state.month.slice(5) - 1, d); }
+  function dayLabel(d) { return dayDate(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); }
 
-  function monthStats(key) {
-    var spent = 0, received = 0, n = 0, byCat = {}, byMerchant = {}, byDay = {};
-    allTx().forEach(function (t) {
-      if (!inMonth(t, key) || !counts(t)) return;
+  // Transactions for the chosen source. "All" shows SMS, Gmail and manual entries together and hides a Gmail
+  // alert when the same payment already came in by SMS (same amount, currency and direction within 6 hours).
+  var _vis = {};
+  function visibleTx() {
+    var src = state.opts.source || 'all', data = state.data;
+    if (_vis.data === data && _vis.src === src) return _vis.list;
+    var all = allTx(), list, hide;
+    if (src === 'sms') list = all.filter(function (t) { return t.source === 'SMS'; });
+    else if (src === 'email') list = all.filter(function (t) { return t.source === 'Email'; });
+    else {
+      var sms = all.filter(function (t) { return t.source === 'SMS'; }), used = {};
+      hide = {};
+      all.forEach(function (e) {
+        if (e.source !== 'Email') return;
+        var te = new Date(e.date).getTime();
+        for (var i = 0; i < sms.length; i++) {
+          var m = sms[i];
+          if (used[m.id] || m.type !== e.type || (m.currency || '') !== (e.currency || '')) continue;
+          if (Math.abs(Number(m.amount) - Number(e.amount)) > 0.005) continue;
+          if (Math.abs(new Date(m.date).getTime() - te) > 6 * 3600000) continue;
+          if (m.account && e.account && String(m.account).slice(-4) !== String(e.account).slice(-4)) continue;
+          used[m.id] = 1; hide[e.id] = 1; break;
+        }
+      });
+      list = all.filter(function (t) { return !hide[t.id]; });
+    }
+    _vis = { data: data, src: src, list: list, hide: hide || {} };
+    return list;
+  }
+  function dupsIn(month) {
+    if ((state.opts.source || 'all') !== 'all') return 0;
+    visibleTx();
+    return allTx().filter(function (t) { return _vis.hide[t.id] && inMonth(t, month); }).length;
+  }
+
+  function monthStats(key, f) {
+    f = f || {};
+    var spent = 0, received = 0, n = 0, byCat = {}, byMerchant = {}, byDay = {}, list = [], biggest = 0;
+    visibleTx().forEach(function (t) {
+      if (!inMonth(t, key)) return;
+      if (f.day && new Date(t.date).getDate() !== f.day) return;
+      if (f.cat && t.category !== f.cat) return;
+      list.push(t);
+      if (!counts(t)) return;
       n++;
       if (t.type === 'credit') {
         if (t.category === 'Refund') spent -= conv(t);
@@ -144,14 +190,14 @@
         return;
       }
       var v = conv(t);
-      spent += v;
+      spent += v; if (v > biggest) biggest = v;
       byCat[t.category] = (byCat[t.category] || 0) + v;
       byMerchant[t.merchant] = (byMerchant[t.merchant] || 0) + v;
       var d = new Date(t.date).getDate();
       byDay[d] = (byDay[d] || 0) + v;
     });
     delete byCat['Refund'];
-    return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay };
+    return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay, list: list, biggest: biggest };
   }
 
   // --------------------------------------------------------------------------
@@ -184,52 +230,90 @@
     if (state.view === 'settings') renderSettings();
   }
 
+  // Category colours: the month's biggest categories get the 8 chart colours (in a fixed, colour-blind-checked
+  // order); smaller ones share grey. Colours follow the category for the whole month, so they don't jump around.
+  var colorMap = {};
+  function setColors(stats) {
+    var ranked = Object.keys(stats.byCat).filter(function (c) { return stats.byCat[c] > 0; }).sort(function (a, b) { return stats.byCat[b] - stats.byCat[a]; });
+    var slots = ranked.length <= 8 ? 8 : 7;
+    colorMap = {};
+    ranked.slice(0, slots).forEach(function (c, i) { colorMap[c] = 'var(--c' + (i + 1) + ')'; });
+  }
+  function catColor(c) { return colorMap[c] || 'var(--c-other)'; }
+
+  function renderChips(id) {
+    var h = '';
+    if (state.day) h += '<button class="fchip" data-clear="day">📅 ' + esc(dayLabel(state.day)) + ' <b>✕</b></button>';
+    if (state.catFilter) h += '<button class="fchip" data-clear="cat">' + icon(state.catFilter) + ' ' + esc(state.catFilter) + ' <b>✕</b></button>';
+    if (state.day && state.catFilter) h += '<button class="fchip ghost" data-clear="all">Clear all</button>';
+    $(id).innerHTML = h;
+    $(id).hidden = !h;
+    document.querySelectorAll('[data-src]').forEach(function (b) { b.classList.toggle('on', b.dataset.src === (state.opts.source || 'all')); });
+  }
+
   function renderOverview() {
-    var s = monthStats(state.month), prev = monthStats(shiftMonth(state.month, -1));
-    $('heroMonth').textContent = monthName(state.month);
+    var view = $('view-overview');
+    if (state.anim) { view.classList.add('anim'); clearTimeout(renderOverview._t); renderOverview._t = setTimeout(function () { view.classList.remove('anim'); }, 700); state.anim = false; }
+    var f = { day: state.day, cat: state.catFilter };
+    var whole = monthStats(state.month);
+    setColors(whole);
+    var monthCat = monthStats(state.month, { cat: f.cat });   // daily chart: whole month, chosen category
+    var dayAll = monthStats(state.month, { day: f.day });     // donut: chosen day, every category
+    var s = monthStats(state.month, f);                       // everything else
+    var now = new Date(), isCur = state.month === monthKey(now), dim = daysIn(state.month);
+    var days = isCur ? now.getDate() : dim;
+    renderChips('ovChips');
+
+    // Hero
+    $('heroLabel').textContent = (f.day ? 'Spent on ' + dayLabel(f.day) : 'Spent in ' + monthName(state.month)) + (f.cat ? ' · ' + f.cat : '');
     $('heroSpent').textContent = money(s.spent);
-    var now = new Date(), isCur = state.month === monthKey(now);
-    var days = isCur ? now.getDate() : new Date(+state.month.slice(0, 4), +state.month.slice(5), 0).getDate();
-    if (prev.spent > 0) {
-      var prevComparable = prev.spent;
-      if (isCur) { // compare with the same days of last month
-        prevComparable = 0;
-        Object.keys(prev.byDay).forEach(function (d) { if (+d <= days) prevComparable += prev.byDay[d]; });
+    var delta = '';
+    if (f.day) {
+      var avg = monthCat.spent / Math.max(1, days);
+      if (!s.list.length) delta = 'Nothing recorded on this day';
+      else if (avg > 0) {
+        var dd = s.spent - avg, dp = Math.round(Math.abs(dd) / avg * 100);
+        delta = '<span class="' + (dd > 0 ? 'delta-up' : 'delta-down') + '">' + (dd > 0 ? '▲ ' : '▼ ') + dp + '%</span> vs your daily average (' + money(avg) + ')';
       }
+    } else {
+      var prev = monthStats(shiftMonth(state.month, -1), { cat: f.cat });
+      var prevComparable = prev.spent;
+      if (isCur) { prevComparable = 0; Object.keys(prev.byDay).forEach(function (d) { if (+d <= days) prevComparable += prev.byDay[d]; }); }
       if (prevComparable > 0) {
         var diff = s.spent - prevComparable, pct = Math.round(Math.abs(diff) / prevComparable * 100);
-        $('heroDelta').innerHTML = '<span class="' + (diff > 0 ? 'delta-up' : 'delta-down') + '">' + (diff > 0 ? '▲ ' : '▼ ') + pct + '%</span> vs ' +
+        delta = '<span class="' + (diff > 0 ? 'delta-up' : 'delta-down') + '">' + (diff > 0 ? '▲ ' : '▼ ') + pct + '%</span> vs ' +
           (isCur ? 'same days last month (' + money(prevComparable) + ')' : monthName(shiftMonth(state.month, -1), true) + ' (' + money(prevComparable) + ')');
-      } else $('heroDelta').textContent = '';
-    } else $('heroDelta').textContent = s.n ? '' : 'No transactions yet this month';
+      } else if (!s.n) delta = 'No transactions yet';
+    }
+    $('heroDelta').innerHTML = delta;
+    var srcName = { all: 'SMS + Gmail', sms: 'SMS only', email: 'Gmail only' }[state.opts.source || 'all'];
+    var nd = dupsIn(state.month);
+    $('heroSource').textContent = srcName + (nd ? ' · ' + nd + ' duplicate' + (nd > 1 ? 's' : '') + ' merged' : '');
+
+    // Tiles
     $('tReceived').textContent = money(s.received);
     var net = s.received - s.spent;
     $('tNet').textContent = (net < 0 ? '−' : '') + money(Math.abs(net));
-    $('tAvg').textContent = money(s.spent / Math.max(1, days));
-    $('tCount').textContent = s.n;
+    $('tNet').className = 'tile-value ' + (net < 0 ? 'neg' : 'pos');
+    $('tAvgLabel').textContent = f.day ? 'Biggest spend' : 'Avg / day';
+    $('tAvg').textContent = money(f.day ? s.biggest : s.spent / Math.max(1, days));
+    $('tCount').textContent = s.list.length;
 
-    // Daily chart
-    var dim = new Date(+state.month.slice(0, 4), +state.month.slice(5), 0).getDate();
+    // Daily chart (tap a bar to focus on that day)
     var daily = [];
-    for (var d = 1; d <= dim; d++) daily.push({ label: String(d), value: s.byDay[d] || 0, tip: d + ' ' + monthName(state.month, true).split(' ')[0], future: isCur && d > now.getDate() });
-    barChart($('dailyChart'), daily, { height: 170, labelEvery: dim > 16 ? 5 : 1 });
+    for (var d = 1; d <= dim; d++) daily.push({ label: String(d), value: monthCat.byDay[d] || 0, tip: dayLabel(d), key: d, selected: d === f.day, future: isCur && d > now.getDate() });
+    barChart($('dailyChart'), daily, { height: 180, labelEvery: dim > 16 ? 5 : 1, anySelected: !!f.day, avg: monthCat.spent / Math.max(1, days) });
+    $('dailyTitle').textContent = 'Daily spending' + (f.cat ? ' · ' + f.cat : '');
 
-    // Monthly chart
-    var months = [];
-    for (var i = 5; i >= 0; i--) {
-      var k = shiftMonth(state.month, -i);
-      months.push({ label: monthName(k, true).split(' ')[0], value: monthStats(k).spent, tip: monthName(k), highlight: i === 0 });
-    }
-    barChart($('monthlyChart'), months, { height: 150, labelEvery: 1, dimOthers: true });
-
-    // Category list with budgets
+    // Category donut + legend (tap to focus on a category)
+    donut($('catDonut'), dayAll, f.cat);
     var budgets = (state.data && state.data.budgets) || {};
-    var catRows = Object.keys(s.byCat).map(function (c) { return { c: c, v: s.byCat[c] }; });
-    Object.keys(budgets).forEach(function (c) { if (budgets[c] > 0 && !s.byCat[c]) catRows.push({ c: c, v: 0 }); });
+    var catRows = Object.keys(dayAll.byCat).filter(function (c) { return dayAll.byCat[c] > 0; }).map(function (c) { return { c: c, v: dayAll.byCat[c] }; });
+    if (!f.day) Object.keys(budgets).forEach(function (c) { if (budgets[c] > 0 && !dayAll.byCat[c]) catRows.push({ c: c, v: 0 }); });
     catRows.sort(function (a, b) { return b.v - a.v; });
-    var maxCat = Math.max.apply(null, catRows.map(function (r) { return Math.max(r.v, budgets[r.c] || 0); }).concat([1]));
+    var maxCat = Math.max.apply(null, catRows.map(function (r) { return Math.max(r.v, f.day ? 0 : budgets[r.c] || 0); }).concat([1]));
     $('catList').innerHTML = catRows.length ? catRows.map(function (r) {
-      var b = budgets[r.c] || 0, pct = s.spent ? Math.round(r.v / s.spent * 100) : 0;
+      var b = f.day ? 0 : budgets[r.c] || 0, pct = dayAll.spent ? Math.round(r.v / dayAll.spent * 100) : 0;
       var sub = pct + '% of spending', over = false;
       if (b > 0) {
         var used = r.v / b;
@@ -238,9 +322,11 @@
           : (used >= .8 ? '<span class="near-label">● ' + Math.round(used * 100) + '% of budget</span>' : Math.round(used * 100) + '% of ' + money(b) + ' budget') + ' · ' + money(b - r.v) + ' left';
       }
       var w = b > 0 ? Math.min(100, r.v / b * 100) : r.v / maxCat * 100;
-      return '<div class="bar-row" data-cat="' + esc(r.c) + '"><div class="ico">' + icon(r.c) + '</div><div class="name">' + esc(r.c) + '</div><div class="val">' + money(r.v) + '</div>' +
-        '<div class="track"><div class="fill' + (over ? ' over' : '') + '" style="width:' + w.toFixed(1) + '%"></div></div><div class="sub">' + sub + '</div></div>';
-    }).join('') : '<div class="empty-state">No spending this month</div>';
+      var cls = 'bar-row' + (f.cat === r.c ? ' on' : f.cat ? ' dim' : '');
+      return '<div class="' + cls + '" data-cat="' + esc(r.c) + '"><div class="ico">' + icon(r.c) + '</div><div class="name"><i class="dot" style="background:' + catColor(r.c) + '"></i>' + esc(r.c) + '</div><div class="val">' + money(r.v) + '</div>' +
+        '<div class="track"><div class="fill' + (over ? ' over' : '') + '" style="width:' + w.toFixed(1) + '%;background:' + (over ? '' : catColor(r.c)) + '"></div></div><div class="sub">' + sub + '</div></div>';
+    }).join('') : '<div class="empty-state">No spending' + (f.day ? ' on this day' : ' this month') + '</div>';
+    $('catTitle').textContent = 'By category' + (f.day ? ' · ' + dayLabel(f.day) : '');
 
     // Top merchants
     var mer = Object.keys(s.byMerchant).map(function (m) { return { m: m, v: s.byMerchant[m] }; }).sort(function (a, b) { return b.v - a.v; }).slice(0, 6);
@@ -248,12 +334,48 @@
     $('merchantList').innerHTML = mer.length ? mer.map(function (r) {
       var c = merchantCategory(r.m);
       return '<div class="bar-row" data-merchant="' + esc(r.m) + '"><div class="ico">' + icon(c) + '</div><div class="name">' + esc(r.m) + '</div><div class="val">' + money(r.v) + '</div>' +
-        '<div class="track"><div class="fill" style="width:' + (r.v / maxM * 100).toFixed(1) + '%"></div></div></div>';
+        '<div class="track"><div class="fill grad" style="width:' + (r.v / maxM * 100).toFixed(1) + '%"></div></div></div>';
     }).join('') : '<div class="empty-state">—</div>';
 
-    // Recent
-    var recent = allTx().slice().sort(byDateDesc).slice(0, 5);
-    $('recentList').innerHTML = recent.length ? recent.map(txRow).join('') : '<div class="empty-state">Your bank SMS will appear here as they arrive.</div>';
+    // Last 6 months (tap a bar to open that month)
+    var months = [];
+    for (var i = 5; i >= 0; i--) {
+      var k = shiftMonth(state.month, -i);
+      months.push({ label: monthName(k, true).split(' ')[0], value: monthStats(k, { cat: f.cat }).spent, tip: monthName(k), key: k, selected: i === 0 });
+    }
+    barChart($('monthlyChart'), months, { height: 150, labelEvery: 1, anySelected: true });
+
+    // Transactions for the current focus, or the latest few
+    var focused = f.day || f.cat;
+    var list = focused ? s.list.slice().sort(byDateDesc) : visibleTx().slice().sort(byDateDesc).slice(0, 5);
+    $('recentTitle').textContent = focused ? 'Transactions (' + list.length + ')' : 'Recent';
+    $('recentList').innerHTML = list.length ? list.slice(0, 40).map(txRow).join('') : '<div class="empty-state">' + (focused ? 'Nothing here.' : 'Your bank SMS will appear here as they arrive.') + '</div>';
+  }
+
+  // Donut of spending by category. The centre shows the total, or the chosen category.
+  function donut(el, st, selected) {
+    var rows = Object.keys(st.byCat).filter(function (c) { return st.byCat[c] > 0; }).map(function (c) { return { c: c, v: st.byCat[c] }; }).sort(function (a, b) { return b.v - a.v; });
+    var total = rows.reduce(function (a, r) { return a + r.v; }, 0);
+    var slices = [], other = 0;
+    rows.forEach(function (r) { if (colorMap[r.c]) slices.push(r); else other += r.v; });
+    if (other > 0) slices.push({ c: '', v: other, other: true });
+    var S = 220, cx = S / 2, R = 84, SW = 30, C = 2 * Math.PI * R;
+    var h = '<svg viewBox="0 0 ' + S + ' ' + S + '" role="img" aria-label="Spending by category">';
+    h += '<circle cx="' + cx + '" cy="' + cx + '" r="' + R + '" fill="none" stroke="var(--surface-2)" stroke-width="' + SW + '"/>';
+    var off = 0, gap = slices.length > 1 ? 3 : 0;
+    slices.forEach(function (sl, i) {
+      var len = sl.v / total * C, vis = Math.max(0.5, len - gap);
+      var cls = 'slice' + (selected ? (sl.c === selected ? ' on' : ' dim') : '');
+      h += '<circle class="' + cls + '" data-c="' + esc(sl.c) + '" data-v="' + sl.v + '" data-p="' + (sl.v / total * 100).toFixed(0) + '" data-other="' + (sl.other ? 1 : '') + '" cx="' + cx + '" cy="' + cx + '" r="' + R + '" fill="none" stroke="' + (sl.other ? 'var(--c-other)' : catColor(sl.c)) +
+        '" stroke-width="' + SW + '" stroke-dasharray="' + vis.toFixed(2) + ' ' + (C - vis).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 ' + cx + ' ' + cx + ')" style="animation-delay:' + (i * 40) + 'ms"/>';
+      off += len;
+    });
+    var selV = selected ? (st.byCat[selected] || 0) : 0;
+    var top = selected ? selected : 'Total spent', mid = money(selected ? selV : total), bot = selected ? (total ? Math.round(selV / total * 100) : 0) + '% of total' : rows.length + ' categor' + (rows.length === 1 ? 'y' : 'ies');
+    h += '<text class="d-top" x="' + cx + '" y="' + (cx - 18) + '" text-anchor="middle">' + esc(top.length > 18 ? top.slice(0, 17) + '…' : top) + '</text>';
+    h += '<text class="d-mid" x="' + cx + '" y="' + (cx + 10) + '" text-anchor="middle">' + esc(mid) + '</text>';
+    h += '<text class="d-bot" x="' + cx + '" y="' + (cx + 30) + '" text-anchor="middle">' + esc(bot) + '</text>';
+    el.innerHTML = h + '</svg>';
   }
 
   function merchantCategory(m) {
@@ -273,8 +395,9 @@
 
   function filteredTx() {
     var q = state.search.trim().toLowerCase();
-    return allTx().filter(function (t) {
+    return visibleTx().filter(function (t) {
       if (!q && !inMonth(t, state.month)) return false; // search spans all months
+      if (!q && state.day && new Date(t.date).getDate() !== state.day) return false;
       if (state.typeFilter !== 'all' && t.type !== state.typeFilter) return false;
       if (state.catFilter && t.category !== state.catFilter) return false;
       if (q) {
@@ -289,10 +412,11 @@
     var sel = $('catFilter');
     if (sel.options.length <= 1) cats().forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = icon(c) + ' ' + c; sel.appendChild(o); });
     sel.value = state.catFilter;
+    renderChips('txChips');
     var list = filteredTx();
     var out = 0, inn = 0;
     list.forEach(function (t) { if (!counts(t)) return; if (t.type === 'credit') inn += conv(t); else out += conv(t); });
-    $('txSummary').textContent = list.length + ' transactions' + (state.search ? ' (all months)' : '') + ' · spent ' + money(out) + (inn ? ' · received ' + money(inn) : '');
+    $('txSummary').textContent = list.length + ' transactions' + (state.search ? ' (all months)' : '') + ' · spent ' + money(out) + (inn ? ' · received ' + money(inn) : '') + (!state.search && dupsIn(state.month) ? ' · ' + dupsIn(state.month) + ' SMS/Gmail duplicates merged this month' : '');
     if (!list.length) { $('txList').innerHTML = '<div class="empty-state">Nothing here.</div>'; return; }
     var groups = [], cur = null;
     list.forEach(function (t) {
@@ -354,7 +478,9 @@
     var step = niceStep(max / 3), top = Math.ceil(max / step) * step;
     var iw = W - padL - padR, ih = H - padT - padB, n = data.length, slot = iw / n, bw = Math.max(3, Math.min(28, slot - 2));
     var y = function (v) { return padT + ih - v / top * ih; };
-    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Bar chart"><g class="axis">';
+    var gid = 'g-' + el.id;
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Bar chart"><defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="var(--accent-2)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient></defs><g class="axis">';
     for (var v = 0; v <= top + 0.001; v += step) {
       s += '<line class="gridline" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y(v) + '" y2="' + y(v) + '"/>';
       s += '<text x="' + (padL - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + compact(v) + '</text>';
@@ -368,12 +494,13 @@
       var x = padL + slot * i + (slot - bw) / 2, h = Math.max(0, y(0) - y(d.value)), r = Math.min(4, bw / 2, h);
       s += '<rect class="hit" data-i="' + i + '" x="' + (padL + slot * i) + '" y="' + padT + '" width="' + slot + '" height="' + ih + '"/>';
       if (h > 0) {
-        var cls = 'bar' + (o.dimOthers && !d.highlight ? ' dim' : '');
+        var cls = 'bar' + (o.anySelected && !d.selected ? ' dim' : '') + (d.selected ? ' sel' : '');
         // rounded top, square base
-        s += '<path class="' + cls + '" d="M' + x + ',' + y(0) + 'V' + (y(0) - h + r) + 'Q' + x + ',' + (y(0) - h) + ' ' + (x + r) + ',' + (y(0) - h) +
+        s += '<path class="' + cls + '" fill="url(#' + gid + ')" style="animation-delay:' + Math.min(i * 12, 400) + 'ms" d="M' + x + ',' + y(0) + 'V' + (y(0) - h + r) + 'Q' + x + ',' + (y(0) - h) + ' ' + (x + r) + ',' + (y(0) - h) +
           'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + (y(0) - h) + ' ' + (x + bw) + ',' + (y(0) - h + r) + 'V' + y(0) + 'Z"/>';
       } else s += '<g></g>';
     });
+    if (o.avg > 0 && o.avg < top) s += '<line class="avg-line" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y(o.avg) + '" y2="' + y(o.avg) + '"/><text class="avg-text" x="' + (W - padR) + '" y="' + (y(o.avg) - 4) + '" text-anchor="end">avg ' + compact(o.avg) + '</text>';
     s += '</svg>';
     el.innerHTML = s;
     el._data = data;
@@ -383,13 +510,22 @@
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
   }
   function chartHover(e) {
-    var hit = e.target.closest && e.target.closest('.hit');
     var tip = $('tooltip');
+    var sl = e.target.closest && e.target.closest('.slice');
+    if (sl) {
+      tip.innerHTML = esc(sl.dataset.other ? 'Smaller categories' : sl.dataset.c) + '<br><b>' + money(+sl.dataset.v) + '</b> · ' + sl.dataset.p + '%';
+      tip.hidden = false;
+      var pt = e.touches ? e.touches[0] : e;
+      tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 8, Math.max(8, pt.clientX - tip.offsetWidth / 2)) + 'px';
+      tip.style.top = Math.max(8, pt.clientY - tip.offsetHeight - 14) + 'px';
+      return;
+    }
+    var hit = e.target.closest && e.target.closest('.hit');
     document.querySelectorAll('.bar.hl').forEach(function (b) { b.classList.remove('hl'); });
     if (!hit) { tip.hidden = true; return; }
     var chart = hit.closest('.chart'), d = chart._data[+hit.dataset.i];
     var bar = hit.nextElementSibling; if (bar && bar.classList.contains('bar')) bar.classList.add('hl');
-    tip.innerHTML = esc(d.tip) + '<br><b>' + money(d.value) + '</b>';
+    tip.innerHTML = esc(d.tip) + '<br><b>' + money(d.value) + '</b>' + (chart.id === 'dailyChart' ? '<br><span class="tip-hint">Tap to ' + (d.selected ? 'show the whole month' : 'see this day') + '</span>' : chart.id === 'monthlyChart' && !d.selected ? '<br><span class="tip-hint">Tap to open</span>' : '');
     tip.hidden = false;
     var r = hit.getBoundingClientRect(), tw = tip.offsetWidth;
     var left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left + r.width / 2 - tw / 2));
@@ -554,10 +690,10 @@
   function showTable(kind) {
     var rows = [];
     if (kind === 'daily') {
-      var s = monthStats(state.month);
+      var s = monthStats(state.month, { cat: state.catFilter });
       Object.keys(s.byDay).sort(function (a, b) { return a - b; }).forEach(function (d) { rows.push([d + ' ' + monthName(state.month, true), s.byDay[d]]); });
     } else {
-      for (var i = 5; i >= 0; i--) { var k = shiftMonth(state.month, -i); rows.push([monthName(k), monthStats(k).spent]); }
+      for (var i = 5; i >= 0; i--) { var k = shiftMonth(state.month, -i); rows.push([monthName(k), monthStats(k, { cat: state.catFilter }).spent]); }
     }
     openSheet('<h3>' + (kind === 'daily' ? 'Daily spending' : 'Monthly spending') + '</h3><table class="data"><thead><tr><th>' + (kind === 'daily' ? 'Day' : 'Month') + '</th><th>Spent</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + money2(r[1]) + '</td></tr>'; }).join('') : '<tr><td colspan="2">No data</td></tr>') + '</tbody></table>');
@@ -671,6 +807,8 @@
         tx.push({ id: 'd' + (id++), date: dt.toISOString(), type: 'debit', amount: Math.round(m[2] + rnd() * (m[3] - m[2])), merchant: m[0], category: m[1], mode: m[4],
           bank: m[4] === 'Credit Card' ? 'Mashreq' : 'Emirates NBD', account: m[4] === 'Credit Card' ? '5678' : '1234', currency: 'AED', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
           raw: m[4] === 'Credit Card' ? 'Your Cr.Card XXX5678 was used for AED' + m[2] + '.00 at ' + m[0].toUpperCase() + ',DUBAI-AE. Avl Cr. Limit is AED 18,880.00.' : '' });
+        var last = tx[tx.length - 1];
+        if (last.source === 'SMS' && rnd() > .6) tx.push(Object.assign({}, last, { id: 'd' + (id++), source: 'Email', date: new Date(dt.getTime() + 4 * 60000).toISOString() }));
       }
       if (day.getDate() === 1) {
         tx.push({ id: 'd' + (id++), date: new Date(day.getTime() + 10 * 3600000).toISOString(), type: 'credit', amount: 18000, currency: 'AED', merchant: 'Salary', category: 'Income', mode: 'Bank', bank: 'Emirates NBD', account: '1234', ref: '', source: 'SMS', ignored: false, note: '', raw: '' });
@@ -694,9 +832,9 @@
   function bind() {
     $('connectBtn').onclick = function () { connect($('cUrl').value, $('cKey').value); };
     $('demoBtn').onclick = function () { state.conn = { demo: true }; save(LS_CONN, state.conn); refresh('list', null, 'Demo data loaded'); };
-    $('prevMonth').onclick = function () { state.month = shiftMonth(state.month, -1); render(); };
-    $('nextMonth').onclick = function () { if (state.month < monthKey(new Date())) { state.month = shiftMonth(state.month, 1); render(); } };
-    $('monthLabel').onclick = function () { state.month = monthKey(new Date()); render(); };
+    $('prevMonth').onclick = function () { state.month = shiftMonth(state.month, -1); state.day = 0; state.anim = true; render(); };
+    $('nextMonth').onclick = function () { if (state.month < monthKey(new Date())) { state.month = shiftMonth(state.month, 1); state.day = 0; state.anim = true; render(); } };
+    $('monthLabel').onclick = function () { state.month = monthKey(new Date()); state.day = 0; state.anim = true; render(); };
     $('refreshBtn').onclick = function () { refresh('list').catch(function () {}); };
     $('tabs').onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
@@ -708,8 +846,18 @@
 
     document.addEventListener('click', function (e) {
       var tx = e.target.closest('.tx'); if (tx) { openTx(tx.dataset.id); return; }
+      var src = e.target.closest('[data-src]');
+      if (src) { state.opts.source = src.dataset.src; save(LS_OPTS, state.opts); state.anim = true; render(); return; }
+      var clr = e.target.closest('[data-clear]');
+      if (clr) { var w = clr.dataset.clear; if (w !== 'cat') state.day = 0; if (w !== 'day') state.catFilter = ''; syncFilters(); render(); return; }
+      var bar = e.target.closest('#dailyChart .hit');
+      if (bar) { var dd = $('dailyChart')._data[+bar.dataset.i]; state.day = state.day === dd.key ? 0 : dd.key; $('tooltip').hidden = true; render(); return; }
+      var mbar = e.target.closest('#monthlyChart .hit');
+      if (mbar) { var mm = $('monthlyChart')._data[+mbar.dataset.i]; if (mm.key !== state.month) { state.month = mm.key; state.day = 0; state.anim = true; $('tooltip').hidden = true; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); } return; }
+      var slice = e.target.closest('.slice');
+      if (slice) { if (slice.dataset.other) { toast('Smaller categories are listed below the chart'); return; } state.catFilter = state.catFilter === slice.dataset.c ? '' : slice.dataset.c; $('tooltip').hidden = true; syncFilters(); render(); return; }
       var cat = e.target.closest('[data-cat]');
-      if (cat) { state.catFilter = cat.dataset.cat; state.typeFilter = 'debit'; state.view = 'tx'; syncFilters(); render(); return; }
+      if (cat) { state.catFilter = state.catFilter === cat.dataset.cat ? '' : cat.dataset.cat; syncFilters(); render(); return; }
       var mer = e.target.closest('[data-merchant]');
       if (mer) { state.search = ''; state.catFilter = ''; $('search').value = ''; state.view = 'tx'; state.search = mer.dataset.merchant; $('search').value = state.search; render(); return; }
       var go = e.target.closest('[data-goto]'); if (go) { state.view = go.dataset.goto; render(); return; }
