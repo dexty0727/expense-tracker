@@ -93,9 +93,9 @@ console.log('CLEAR/REDO OK');
 {
   const r = ctx.doPost({ parameter: { key, action: 'sms' }, postData: { contents: JSON.stringify({ text: ['Your Cr.Card XXX9999 was used for AED 31.00 at ZOOM MARKET DUBAI on 13/12/2026'] }) } });
   assert.equal(r.result, 'added');
-  ctx.doPost({ parameter: { key, action: 'sms' }, postData: { contents: JSON.stringify({ text: '', foo: 'bar' }) } });
+  ctx.doPost({ parameter: { key, action: 'sms' }, postData: { contents: JSON.stringify({ text: '' }) } });
   const lg = post({ key, action: 'list' }).smsLog[0];
-  assert.ok(/foo=/.test(lg.text)); console.log('empty log:', lg.text); console.log('ARRAY TEXT OK');
+  assert.ok(/text=""/.test(lg.text)); console.log('empty log:', lg.text); console.log('ARRAY TEXT OK');
 }
 {
   const r = ctx.doPost({ parameter: { key, action: 'sms' }, postData: { contents: JSON.stringify({ '': 'Your Cr.Card XXX9999 was used for AED 64.00 at LULU HYPERMARKET on 13/12/2026\n' }) } });
