@@ -228,6 +228,11 @@ function handleSms_(body) {
   var raw = body.text || body.message || body.content || body.body || body.sms || body.input || '';
   // iOS can send the message as an object or a list; take whatever text is in it
   if (typeof raw === 'object') raw = flattenText_(raw);
+  // If the Shortcut field has another name (or none), use any other value that was sent
+  if (!String(raw).trim()) {
+    raw = Object.keys(body).filter(function (k) { return ['key', 'action', 'date', 'sender'].indexOf(k) < 0; })
+      .map(function (k) { return flattenText_(body[k]); }).join(' ');
+  }
   var text = String(raw).trim();
   if (!text) {
     var seen = Object.keys(body).filter(function (k) { return k !== 'key'; }).map(function (k) {
