@@ -176,7 +176,8 @@
 
   function monthStats(key, f) {
     f = f || {};
-    var spent = 0, received = 0, n = 0, byCat = {}, byMerchant = {}, byDay = {}, list = [], biggest = 0;
+    var spent = 0, received = 0, n = 0, byCat = {}, byMerchant = {}, byDay = {}, byDayBudget = {}, list = [], biggest = 0;
+    var bc = dailyCfg().cats;
     visibleTx().forEach(function (t) {
       if (!inMonth(t, key)) return;
       if (f.day && new Date(t.date).getDate() !== f.day) return;
@@ -195,9 +196,10 @@
       byMerchant[t.merchant] = (byMerchant[t.merchant] || 0) + v;
       var d = new Date(t.date).getDate();
       byDay[d] = (byDay[d] || 0) + v;
+      if (bc.indexOf(t.category) >= 0) byDayBudget[d] = (byDayBudget[d] || 0) + v;
     });
     delete byCat['Refund'];
-    return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay, list: list, biggest: biggest };
+    return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay, byDayBudget: byDayBudget, list: list, biggest: biggest };
   }
 
   // --------------------------------------------------------------------------
@@ -239,6 +241,14 @@
     colorMap = {};
     ranked.slice(0, slots).forEach(function (c, i) { colorMap[c] = 'var(--c' + (i + 1) + ')'; });
   }
+  // Daily budget: only some categories count; Fri, Sat and Sun get a bigger allowance.
+  var DEFAULT_DAILY = { weekday: 100, weekend: 250, cats: ['Food & Dining', 'Groceries', 'Entertainment', 'Shopping'] };
+  function dailyCfg() {
+    var b = (state.data && state.data.budgets && state.data.budgets.__daily) || {};
+    return { weekday: b.weekday > 0 ? +b.weekday : DEFAULT_DAILY.weekday, weekend: b.weekend > 0 ? +b.weekend : DEFAULT_DAILY.weekend, cats: Array.isArray(b.cats) && b.cats.length ? b.cats : DEFAULT_DAILY.cats };
+  }
+  function isWeekend(date) { var g = date.getDay(); return g === 5 || g === 6 || g === 0; }
+  function dayBudget(d) { var c = dailyCfg(); return isWeekend(dayDate(d)) ? c.weekend : c.weekday; }
   function catColor(c) { return colorMap[c] || 'var(--c-other)'; }
 
   function renderChips(id) {
@@ -300,16 +310,38 @@
     $('tCount').textContent = s.list.length;
 
     // Daily chart (tap a bar to focus on that day)
-    var daily = [];
-    for (var d = 1; d <= dim; d++) daily.push({ label: String(d), value: monthCat.byDay[d] || 0, tip: dayLabel(d), key: d, selected: d === f.day, future: isCur && d > now.getDate() });
-    barChart($('dailyChart'), daily, { height: 180, labelEvery: dim > 16 ? 5 : 1, anySelected: !!f.day, avg: monthCat.spent / Math.max(1, days) });
-    $('dailyTitle').textContent = 'Daily spending' + (f.cat ? ' · ' + f.cat : '');
+    var cfg = dailyCfg(), mode = state.opts.dayMode || 'budget';
+    var catInBudget = !f.cat || cfg.cats.indexOf(f.cat) >= 0;
+    var showLine = mode === 'budget' && catInBudget;
+    var daily = [], overDays = 0, countedDays = 0, bSpent = 0, bAllowed = 0;
+    for (var d = 1; d <= dim; d++) {
+      var bspend = whole.byDayBudget[d] || 0, bud = dayBudget(d), fut = isCur && d > now.getDate();
+      var over = bspend > bud;
+      if (!fut) { countedDays++; bSpent += bspend; bAllowed += bud; if (over) overDays++; }
+      var val = mode === 'budget' && !f.cat ? bspend : monthCat.byDay[d] || 0;
+      var dt = dayDate(d);
+      daily.push({ key: d, value: val, budget: bud, over: over, weekend: isWeekend(dt), future: fut, selected: d === f.day,
+        wk: dt.toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2),
+        tipHtml: esc(dayLabel(d)) + '<br><b>' + money(val) + '</b>' + (mode === 'budget' && !f.cat ? ' on daily-budget items' : '') +
+          '<br><span class="' + (over ? 'over-label' : 'tip-hint') + '">' + (over ? '⚠ Over budget: ' : 'Budget items: ') + money(bspend) + ' of ' + money(bud) + '</span>' +
+          '<br><span class="tip-hint">Tap to ' + (d === f.day ? 'show the whole month' : 'see this day') + '</span>' });
+    }
+    dailyChart($('dailyChart'), daily, { showLine: showLine, anySelected: !!f.day, scrollTo: f.day || (isCur ? now.getDate() : 0) });
+    $('dailyTitle').textContent = (mode === 'budget' && !f.cat ? 'Daily budget' : 'Daily spending') + (f.cat ? ' · ' + f.cat : '');
+    document.querySelectorAll('[data-daymode]').forEach(function (b) { b.classList.toggle('on', b.dataset.daymode === mode); });
+    $('dailySummary').innerHTML = countedDays ? (overDays ? '<span class="over-label">⚠ Over budget on ' + overDays + ' of ' + countedDays + ' days</span>' : '<span class="ok-label">✓ Within budget every day</span>') +
+      ' · budget items ' + money(bSpent) + ' of ' + money(bAllowed) + (isCur ? ' so far' : '') : '';
+    if (f.day) {
+      var bsd = whole.byDayBudget[f.day] || 0, bd = dayBudget(f.day);
+      $('heroDelta').innerHTML += '<div class="hero-budget ' + (bsd > bd ? 'over' : 'ok') + '">' + (bsd > bd ? '⚠ Over daily budget by ' + money(bsd - bd) : '✓ Within daily budget') +
+        ' · ' + money(bsd) + ' of ' + money(bd) + (isWeekend(dayDate(f.day)) ? ' (Fri–Sun)' : '') + '</div>';
+    }
 
     // Category donut + legend (tap to focus on a category)
     donut($('catDonut'), dayAll, f.cat);
     var budgets = (state.data && state.data.budgets) || {};
     var catRows = Object.keys(dayAll.byCat).filter(function (c) { return dayAll.byCat[c] > 0; }).map(function (c) { return { c: c, v: dayAll.byCat[c] }; });
-    if (!f.day) Object.keys(budgets).forEach(function (c) { if (budgets[c] > 0 && !dayAll.byCat[c]) catRows.push({ c: c, v: 0 }); });
+    if (!f.day) Object.keys(budgets).forEach(function (c) { if (c.indexOf('__') !== 0 && budgets[c] > 0 && !dayAll.byCat[c]) catRows.push({ c: c, v: 0 }); });
     catRows.sort(function (a, b) { return b.v - a.v; });
     var maxCat = Math.max.apply(null, catRows.map(function (r) { return Math.max(r.v, f.day ? 0 : budgets[r.c] || 0); }).concat([1]));
     $('catList').innerHTML = catRows.length ? catRows.map(function (r) {
@@ -505,6 +537,56 @@
     el.innerHTML = s;
     el._data = data;
   }
+  // Daily chart: wide day columns in a sideways-scrolling strip so each day is easy to tap.
+  function dailyChart(el, data, o) {
+    var old = el.querySelector('.dc-scroll'), prevScroll = old ? old.scrollLeft : null;
+    var H = 210, padT = 16, padB = 38, ih = H - padT - padB, AX = 48, SLOT = 33;
+    var vw = Math.max(260, (el.clientWidth || 340) - AX), n = data.length;
+    var W = Math.max(vw, n * SLOT), slot = W / n, bw = Math.min(20, slot - 11);
+    var max = Math.max.apply(null, data.map(function (d) { return Math.max(d.value, o.showLine ? d.budget : 0); }).concat([1]));
+    var step = niceStep(max / 3), top = Math.ceil(max / step) * step;
+    var y = function (v) { return padT + ih - v / top * ih; };
+    var ax = '<svg class="dc-axis" width="' + AX + '" height="' + H + '" viewBox="0 0 ' + AX + ' ' + H + '"><g class="axis">';
+    var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily spending chart"><defs><linearGradient id="g-daily" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="var(--accent-2)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient></defs>';
+    data.forEach(function (d, i) { if (d.weekend) s += '<rect class="wkend" x="' + (i * slot + 1) + '" y="' + padT + '" width="' + (slot - 2) + '" height="' + (ih + 30) + '" rx="8"/>'; });
+    s += '<g class="axis">';
+    for (var v = 0; v <= top + 0.001; v += step) {
+      s += '<line class="gridline" x1="0" x2="' + W + '" y1="' + y(v) + '" y2="' + y(v) + '"/>';
+      ax += '<text x="' + (AX - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + compact(v) + '</text>';
+    }
+    data.forEach(function (d, i) {
+      var cx = i * slot + slot / 2;
+      s += '<text class="dnum' + (d.selected ? ' sel' : '') + '" x="' + cx + '" y="' + (H - 20) + '" text-anchor="middle">' + d.key + '</text>';
+      s += '<text class="dwk" x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(d.wk) + '</text>';
+    });
+    s += '</g>';
+    if (o.showLine) {
+      var path = '';
+      data.forEach(function (d, i) { var yy = y(d.budget).toFixed(1); path += (i ? 'V' + yy : 'M0,' + yy) + 'H' + ((i + 1) * slot).toFixed(1); });
+      s += '<path class="budget-line" d="' + path + '"/>';
+    }
+    data.forEach(function (d, i) {
+      var x = i * slot + (slot - bw) / 2, h = Math.max(0, y(0) - y(d.value)), r = Math.min(5, bw / 2, h);
+      s += '<rect class="hit" data-i="' + i + '" x="' + (i * slot) + '" y="0" width="' + slot + '" height="' + H + '"/>';
+      if (h > 0) {
+        var cls = 'bar' + (o.anySelected && !d.selected ? ' dim' : '') + (d.selected ? ' sel' : '') + (d.over ? ' over' : '');
+        s += '<path class="' + cls + '" fill="' + (d.over ? 'var(--critical)' : 'url(#g-daily)') + '" style="animation-delay:' + Math.min(i * 12, 400) + 'ms" d="M' + x + ',' + y(0) + 'V' + (y(0) - h + r) + 'Q' + x + ',' + (y(0) - h) + ' ' + (x + r) + ',' + (y(0) - h) +
+          'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + (y(0) - h) + ' ' + (x + bw) + ',' + (y(0) - h + r) + 'V' + y(0) + 'Z"/>';
+        if (d.over) s += '<text class="over-mark" x="' + (x + bw / 2) + '" y="' + (y(0) - h - 4) + '" text-anchor="middle">!</text>';
+      } else s += '<g></g>';
+      if (d.selected) s += '<rect class="sel-ring" x="' + (i * slot + 2) + '" y="' + (padT - 6) + '" width="' + (slot - 4) + '" height="' + (ih + 40) + '" rx="10"/>';
+    });
+    s += '</svg>';
+    el.innerHTML = '<div class="dc">' + ax + '</g></svg><div class="dc-scroll">' + s + '</div></div>';
+    el._data = data;
+    var sc = el.querySelector('.dc-scroll');
+    sc.style.scrollBehavior = 'auto';
+    if (prevScroll != null) sc.scrollLeft = prevScroll;
+    else if (o.scrollTo) sc.scrollLeft = Math.max(0, (o.scrollTo - 0.5) * slot - sc.clientWidth / 2);
+    sc.style.scrollBehavior = '';
+  }
+
   function niceStep(raw) {
     var p = Math.pow(10, Math.floor(Math.log10(raw || 1))), f = raw / p;
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
@@ -525,7 +607,7 @@
     if (!hit) { tip.hidden = true; return; }
     var chart = hit.closest('.chart'), d = chart._data[+hit.dataset.i];
     var bar = hit.nextElementSibling; if (bar && bar.classList.contains('bar')) bar.classList.add('hl');
-    tip.innerHTML = esc(d.tip) + '<br><b>' + money(d.value) + '</b>' + (chart.id === 'dailyChart' ? '<br><span class="tip-hint">Tap to ' + (d.selected ? 'show the whole month' : 'see this day') + '</span>' : chart.id === 'monthlyChart' && !d.selected ? '<br><span class="tip-hint">Tap to open</span>' : '');
+    tip.innerHTML = d.tipHtml ? d.tipHtml : esc(d.tip) + '<br><b>' + money(d.value) + '</b>' + (chart.id === 'dailyChart' ? '<br><span class="tip-hint">Tap to ' + (d.selected ? 'show the whole month' : 'see this day') + '</span>' : chart.id === 'monthlyChart' && !d.selected ? '<br><span class="tip-hint">Tap to open</span>' : '');
     tip.hidden = false;
     var r = hit.getBoundingClientRect(), tw = tip.offsetWidth;
     var left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left + r.width / 2 - tw / 2));
@@ -673,13 +755,22 @@
   function openBudgets() {
     var budgets = (state.data && state.data.budgets) || {};
     var spendCats = cats().filter(function (c) { return ['Income', 'Refund', 'Credit Card Bill', 'Own Transfer'].indexOf(c) < 0; });
-    openSheet('<h3>Monthly budgets</h3><p class="small muted">Leave blank for no budget. Budgets sync across your phones.</p>' +
+    var dc = dailyCfg();
+    openSheet('<h3>Daily budget</h3><p class="small muted">Spending allowed per day on the categories you tick. Days over it turn red on the daily chart.</p>' +
+      '<div class="amt-row2"><label>Mon–Thu<input type="number" inputmode="decimal" id="dWeekday" value="' + dc.weekday + '"></label><label>Fri, Sat, Sun<input type="number" inputmode="decimal" id="dWeekend" value="' + dc.weekend + '"></label></div>' +
+      '<label>Counts towards the daily budget</label><div class="cat-grid">' + spendCats.map(function (c) {
+        return '<button type="button" class="cat-chip dcat' + (dc.cats.indexOf(c) >= 0 ? ' on' : '') + '" data-c="' + esc(c) + '"><span>' + icon(c) + '</span>' + esc(c) + '</button>';
+      }).join('') + '</div>' +
+      '<h3 style="margin-top:22px">Monthly budgets</h3><p class="small muted">Leave blank for no budget. Budgets sync across your phones.</p>' +
       spendCats.map(function (c) {
-        return '<div class="budget-row"><span>' + icon(c) + '</span><span>' + esc(c) + '</span><input type="number" inputmode="numeric" data-c="' + esc(c) + '" value="' + (budgets[c] || '') + '" placeholder="₹"></div>';
+        return '<div class="budget-row"><span>' + icon(c) + '</span><span>' + esc(c) + '</span><input type="number" inputmode="numeric" data-c="' + esc(c) + '" value="' + (budgets[c] || '') + '" placeholder="' + home() + '"></div>';
       }).join('') + '<button class="btn primary" id="bSave">Save budgets</button>',
       function (root) {
+        root.querySelectorAll('.dcat').forEach(function (b) { b.onclick = function () { b.classList.toggle('on'); }; });
         $('bSave').onclick = function () {
           var b = {};
+          var picked = []; root.querySelectorAll('.dcat.on').forEach(function (x) { picked.push(x.dataset.c); });
+          b.__daily = { weekday: parseFloat($('dWeekday').value) || DEFAULT_DAILY.weekday, weekend: parseFloat($('dWeekend').value) || DEFAULT_DAILY.weekend, cats: picked.length ? picked : DEFAULT_DAILY.cats };
           root.querySelectorAll('input[data-c]').forEach(function (i) { var v = parseFloat(i.value); if (v > 0) b[i.dataset.c] = v; });
           closeSheet();
           refresh('setBudgets', { budgets: b }, 'Budgets saved').catch(function () {});
@@ -832,9 +923,9 @@
   function bind() {
     $('connectBtn').onclick = function () { connect($('cUrl').value, $('cKey').value); };
     $('demoBtn').onclick = function () { state.conn = { demo: true }; save(LS_CONN, state.conn); refresh('list', null, 'Demo data loaded'); };
-    $('prevMonth').onclick = function () { state.month = shiftMonth(state.month, -1); state.day = 0; state.anim = true; render(); };
-    $('nextMonth').onclick = function () { if (state.month < monthKey(new Date())) { state.month = shiftMonth(state.month, 1); state.day = 0; state.anim = true; render(); } };
-    $('monthLabel').onclick = function () { state.month = monthKey(new Date()); state.day = 0; state.anim = true; render(); };
+    $('prevMonth').onclick = function () { state.month = shiftMonth(state.month, -1); state.day = 0; state.anim = true; resetDailyScroll(); render(); };
+    $('nextMonth').onclick = function () { if (state.month < monthKey(new Date())) { state.month = shiftMonth(state.month, 1); state.day = 0; state.anim = true; resetDailyScroll(); render(); } };
+    $('monthLabel').onclick = function () { state.month = monthKey(new Date()); state.day = 0; state.anim = true; resetDailyScroll(); render(); };
     $('refreshBtn').onclick = function () { refresh('list').catch(function () {}); };
     $('tabs').onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
@@ -846,6 +937,9 @@
 
     document.addEventListener('click', function (e) {
       var tx = e.target.closest('.tx'); if (tx) { openTx(tx.dataset.id); return; }
+      var dm = e.target.closest('[data-daymode]');
+      if (dm) { state.opts.dayMode = dm.dataset.daymode; save(LS_OPTS, state.opts); render(); return; }
+      if (e.target.closest('#editDaily')) { openBudgets(); return; }
       var src = e.target.closest('[data-src]');
       if (src) { state.opts.source = src.dataset.src; save(LS_OPTS, state.opts); state.anim = true; render(); return; }
       var clr = e.target.closest('[data-clear]');
@@ -853,7 +947,7 @@
       var bar = e.target.closest('#dailyChart .hit');
       if (bar) { var dd = $('dailyChart')._data[+bar.dataset.i]; state.day = state.day === dd.key ? 0 : dd.key; $('tooltip').hidden = true; render(); return; }
       var mbar = e.target.closest('#monthlyChart .hit');
-      if (mbar) { var mm = $('monthlyChart')._data[+mbar.dataset.i]; if (mm.key !== state.month) { state.month = mm.key; state.day = 0; state.anim = true; $('tooltip').hidden = true; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); } return; }
+      if (mbar) { var mm = $('monthlyChart')._data[+mbar.dataset.i]; if (mm.key !== state.month) { state.month = mm.key; state.day = 0; resetDailyScroll(); state.anim = true; $('tooltip').hidden = true; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); } return; }
       var slice = e.target.closest('.slice');
       if (slice) { if (slice.dataset.other) { toast('Smaller categories are listed below the chart'); return; } state.catFilter = state.catFilter === slice.dataset.c ? '' : slice.dataset.c; $('tooltip').hidden = true; syncFilters(); render(); return; }
       var cat = e.target.closest('[data-cat]');
@@ -932,6 +1026,7 @@
     });
   }
 
+  function resetDailyScroll() { $('dailyChart').innerHTML = ''; }
   function syncFilters() {
     document.querySelectorAll('#typeSeg button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === state.typeFilter); });
     $('catFilter').value = state.catFilter;

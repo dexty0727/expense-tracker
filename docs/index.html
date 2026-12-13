@@ -63,9 +63,11 @@
       </div>
 
       <div class="card">
-        <div class="card-head"><h2 id="dailyTitle">Daily spending</h2><button class="link" data-table="daily">Table</button></div>
+        <div class="card-head"><h2 id="dailyTitle">Daily budget</h2><div class="seg mini"><button data-daymode="budget" class="on">Budget</button><button data-daymode="all">All spend</button></div></div>
         <div class="chart" id="dailyChart"></div>
-        <p class="hint">Tap a day to see only that day</p>
+        <div class="dc-legend"><span><i class="lg-line"></i>Daily budget</span><span><i class="lg-over"></i>Over budget</span><span><i class="lg-wk"></i>Fri–Sun</span></div>
+        <p class="small daily-summary" id="dailySummary"></p>
+        <div class="card-foot"><span class="hint">Swipe for more days · tap a day</span><span class="nowrap"><button class="link" id="editDaily">Set budget</button><button class="link" data-table="daily">Table</button></span></div>
       </div>
 
       <div class="card">
