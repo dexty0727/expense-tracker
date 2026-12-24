@@ -95,6 +95,17 @@
       </div>
     </section>
 
+    <!-- Analytics -->
+    <section class="view" id="view-analytics" hidden>
+      <div class="scope"><div class="seg src-seg" role="group" aria-label="Source"><button data-src="all" class="on">All</button><button data-src="sms">SMS</button><button data-src="email">Gmail</button></div></div>
+      <div class="an-controls">
+        <div class="seg an-seg" role="group" aria-label="Period"><button data-range="30">30 days</button><button data-range="90">3 months</button><button data-range="180">6 months</button><button data-range="365">1 year</button></div>
+        <div class="seg an-seg" role="group" aria-label="What to include"><button data-anscope="all">All spending</button><button data-anscope="everyday">Everyday only</button></div>
+      </div>
+      <p class="tiny muted an-note" id="anNote"></p>
+      <div id="anBody" class="an-body"></div>
+    </section>
+
     <!-- Transactions -->
     <section class="view" id="view-tx" hidden>
       <div class="filters">
@@ -169,6 +180,7 @@
           <select id="optTheme"><option value="dark">Dark</option><option value="light">Light</option><option value="">Match phone</option></select>
         </label>
       </div>
+      <p class="tiny muted center" id="appVersion"></p>
       <p class="tiny muted center">Your data lives only in your own Google Sheet. This page stores your key on this device only.</p>
     </section>
   </main>
@@ -177,6 +189,7 @@
 
   <nav class="tabs" id="tabs" hidden>
     <button data-view="overview" class="on"><span>◔</span>Overview</button>
+    <button data-view="analytics"><span>◮</span>Analytics</button>
     <button data-view="tx"><span>☰</span>Transactions</button>
     <button data-view="review"><span>⚑</span>Review<b class="badge" id="reviewBadge" hidden></b></button>
     <button data-view="settings"><span>⚙</span>Settings</button>
@@ -192,6 +205,7 @@
 <div class="toast" id="toast" hidden></div>
 <div class="tooltip" id="tooltip" hidden></div>
 
+<script src="analytics.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
