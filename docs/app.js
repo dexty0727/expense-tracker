@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 9;
+  var APP_VERSION = 10;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -198,31 +198,32 @@
 
   // Transactions for the chosen source. "All" shows SMS, Gmail and manual entries together and hides a Gmail
   // alert when the same payment already came in by SMS (same amount, currency and direction within 6 hours).
-  var _vis = {};
+  var _pairs = {}, _vis = {};
+  function pairs() {      // which Gmail alert belongs to which SMS, both ways
+    var data = state.data;
+    if (_pairs.data === data && _pairs.hide) return _pairs;
+    var all = allTx(), hide = {}, twin = {}, used = {}, sms = all.filter(function (t) { return t.source === 'SMS'; });
+    all.forEach(function (e) {
+      if (e.source !== 'Email') return;
+      var te = new Date(e.date).getTime();
+      for (var i = 0; i < sms.length; i++) {
+        var m = sms[i];
+        if (used[m.id] || m.type !== e.type || (m.currency || '') !== (e.currency || '')) continue;
+        if (Math.abs(Number(m.amount) - Number(e.amount)) > 0.005) continue;
+        if (Math.abs(new Date(m.date).getTime() - te) > 6 * 3600000) continue;
+        if (m.account && e.account && String(m.account).slice(-4) !== String(e.account).slice(-4)) continue;
+        used[m.id] = 1; hide[e.id] = 1; twin[e.id] = m.id; twin[m.id] = e.id; break;
+      }
+    });
+    _pairs = { data: data, hide: hide, twin: twin, merged: all.filter(function (t) { return !hide[t.id]; }) };
+    return _pairs;
+  }
   function visibleTx() {
     var src = state.opts.source || 'all', data = state.data;
     if (_vis.data === data && _vis.src === src) return _vis.list;
-    var all = allTx(), list, hide;
-    if (src === 'sms') list = all.filter(function (t) { return t.source === 'SMS'; });
-    else if (src === 'email') list = all.filter(function (t) { return t.source === 'Email'; });
-    else {
-      var sms = all.filter(function (t) { return t.source === 'SMS'; }), used = {};
-      hide = {};
-      all.forEach(function (e) {
-        if (e.source !== 'Email') return;
-        var te = new Date(e.date).getTime();
-        for (var i = 0; i < sms.length; i++) {
-          var m = sms[i];
-          if (used[m.id] || m.type !== e.type || (m.currency || '') !== (e.currency || '')) continue;
-          if (Math.abs(Number(m.amount) - Number(e.amount)) > 0.005) continue;
-          if (Math.abs(new Date(m.date).getTime() - te) > 6 * 3600000) continue;
-          if (m.account && e.account && String(m.account).slice(-4) !== String(e.account).slice(-4)) continue;
-          used[m.id] = 1; hide[e.id] = 1; break;
-        }
-      });
-      list = all.filter(function (t) { return !hide[t.id]; });
-    }
-    _vis = { data: data, src: src, list: list, hide: hide || {} };
+    var all = allTx(), p = src === 'all' ? pairs() : null;
+    var list = src === 'sms' ? all.filter(function (t) { return t.source === 'SMS'; }) : src === 'email' ? all.filter(function (t) { return t.source === 'Email'; }) : p.merged;
+    _vis = { data: data, src: src, list: list, hide: p ? p.hide : {} };
     return list;
   }
   function dupsIn(month) {
@@ -270,7 +271,7 @@
   function render() {
     var connected = !!state.conn;
     $('tabs').hidden = !connected;
-    $('monthNav').style.visibility = connected && (state.view === 'overview' || state.view === 'tx') ? 'visible' : 'hidden';
+    $('monthNav').style.visibility = connected && (state.view === 'overview' || state.view === 'tx' || state.view === 'cashback') ? 'visible' : 'hidden';
     $('refreshBtn').hidden = !connected;
     $('addBtn').hidden = !connected || !(state.view === 'overview' || state.view === 'tx');
     document.querySelectorAll('.view').forEach(function (v) { v.hidden = true; });
@@ -285,6 +286,7 @@
 
     if (state.view === 'overview') renderOverview();
     if (state.view === 'analytics') renderAnalytics();
+    if (state.view === 'cashback') renderCashback();
     if (state.view === 'tx') renderTx();
     if (state.view === 'review') renderReview();
     if (state.view === 'settings') renderSettings();
@@ -357,6 +359,11 @@
     var srcName = { all: 'SMS + Gmail', sms: 'SMS only', email: 'Gmail only' }[state.opts.source || 'all'];
     var nd = dupsIn(state.month);
     $('heroSource').textContent = srcName + (nd ? ' · ' + nd + ' duplicate' + (nd > 1 ? 's' : '') + ' merged' : '');
+
+    // Cashback and what the spending really cost
+    var cb = cashSum(s.list);
+    $('csSpent').textContent = money(s.spent); $('csBack').textContent = money(cb); $('csNet').textContent = money(s.spent - cb);
+    $('csNote').textContent = (cb > 0 && s.spent > 0 ? (cb / s.spent * 100).toFixed(1) + '% back, estimated from your cashback rules' : 'No cashback found here yet') + ' ›';
 
     // Tiles
     $('tReceived').textContent = money(s.received);
@@ -560,6 +567,160 @@
   }
 
   // --------------------------------------------------------------------------
+  // Cashback (rules come from cashback.js). Saved inside the budgets setting so every phone shares it.
+  // --------------------------------------------------------------------------
+  function cashCfg() { return (state.data && state.data.budgets && state.data.budgets.__cashback) || {}; }
+  function norm(t) {
+    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: t.bank, account: t.account, mode: t.mode, ignored: !!t.ignored };
+  }
+  var _cash = {};
+  function cashMap() {
+    if (_cash.data !== state.data || !_cash.map) _cash = { data: state.data, map: Cashback.compute(allTx().map(norm), cashCfg(), pairs().twin) };
+    return _cash.map;
+  }
+  function cashOf(t) { var c = cashMap()[t.id]; return c && counts(t) ? c.total : 0; }
+  function cashSum(list) { return list.reduce(function (a, t) { return a + cashOf(t); }, 0); }
+  function cash2(n) { // always two decimals, so amounts line up
+    var k = home() + 'c';
+    if (!fmtCache[k]) { try { fmtCache[k] = new Intl.NumberFormat(home() === 'INR' ? 'en-IN' : 'en-AE', { style: 'currency', currency: home(), minimumFractionDigits: 2, maximumFractionDigits: 2 }); } catch (e) { fmtCache[k] = { format: function (x) { return home() + ' ' + x.toFixed(2); } }; } }
+    return fmtCache[k].format(n || 0);
+  }
+  function pctText(p) { return (Math.round(p * 100) / 100) + '%'; }
+
+  /** Change the saved budgets safely: read the newest copy first so another phone's changes are kept. */
+  function saveBudgets(change, msg) {
+    setBusy(true);
+    return api('list').then(function (j) {
+      var b = JSON.parse(JSON.stringify(j.budgets || {}));
+      b = change(b) || b;
+      if (JSON.stringify(b).length > 45000) throw new Error('Too many saved cashback changes');
+      return refresh('setBudgets', { budgets: b }, msg);
+    }, function (e) { setBusy(false, 'err'); toast('⚠️ Not saved: ' + (e.message === 'Failed to fetch' ? 'you are offline' : e.message)); throw e; });
+  }
+  function saveCash(change, msg) {
+    return saveBudgets(function (b) { var c = b.__cashback || {}; change(c); b.__cashback = c; }, msg);
+  }
+  function setOverride(id, o, msg) {
+    return saveCash(function (c) {
+      c.tx = c.tx || {};
+      var tw = pairs().twin[id]; if (tw) delete c.tx[tw];
+      if (o && Object.keys(o).length) c.tx[id] = o; else delete c.tx[id];
+    }, msg);
+  }
+  function getOverride(id) { var x = cashCfg().tx || {}, tw = pairs().twin[id]; return x[id] || (tw && x[tw]) || {}; }
+
+  function walletTotals(list) {
+    var map = cashMap(), w = {};
+    list.forEach(function (t) {
+      if (!counts(t) || !map[t.id]) return;
+      map[t.id].parts.forEach(function (p) {
+        if (!p.amt) return;
+        var x = w[p.wallet] = w[p.wallet] || { name: p.wallet, amt: 0, n: 0, list: [] };
+        x.amt += p.amt; if (p.amt > 0) x.n++; x.list.push(t);
+      });
+    });
+    return Object.keys(w).map(function (k) { return w[k]; }).sort(function (a, b) { return b.amt - a.amt; });
+  }
+  function walletIcon(n) { return n === 'Noon credits' ? '🟡' : n === 'Amazon' ? '📦' : /card/i.test(n) ? '💳' : '🎁'; }
+  function walletBars(ws, sub) {
+    var max = Math.max.apply(null, ws.map(function (w) { return w.amt; }).concat([.01]));
+    return '<div class="bars">' + ws.map(function (w) {
+      return '<div class="bar-row"' + drill(w.name, w.list.map(norm), 'cashback ' + cash2(w.amt)) + '><div class="ico">' + walletIcon(w.name) + '</div><div class="name">' + esc(w.name) + '</div><div class="val pos">' + cash2(w.amt) + '</div>' +
+        '<div class="track"><div class="fill good" style="width:' + Math.max(0, w.amt / max * 100).toFixed(1) + '%"></div></div><div class="sub">' + sub(w) + '</div></div>';
+    }).join('') + '</div>';
+  }
+  function cardKnown(which) {
+    var cfg = cashCfg();
+    return !!(cfg.cards && cfg.cards[which]) || allTx().some(function (t) { return t.type === 'debit' && Cashback.onCard(norm(t), which, cfg); });
+  }
+
+  function renderCashback() {
+    drills = [];
+    var map = cashMap(), all = pairs().merged, list = all.filter(function (t) { return inMonth(t, state.month) && counts(t); });
+    var total = cashSum(list), spent = 0;
+    list.forEach(function (t) { if (t.type === 'debit') spent += conv(t); else if (t.category === 'Refund') spent -= conv(t); });
+    var prev = cashSum(all.filter(function (t) { return inMonth(t, shiftMonth(state.month, -1)); }));
+    var h = '<div class="hero card"><div class="hero-label">Cashback in ' + monthName(state.month) + '</div><div class="hero-value">' + cash2(total) + '</div>' +
+      '<div class="hero-sub">' + (spent > 0 && total > 0 ? '<b>' + (total / spent * 100).toFixed(1) + '%</b> back on ' + money(spent) + ' spent. Net spend <b>' + money(spent - total) + '</b>.' : 'Nothing earned in this month yet.') + (prev > 0 ? ' The month before: ' + money(prev) + '.' : '') + '</div>' +
+      '<div class="hero-src">Estimated from your rules</div></div>';
+
+    var ask = [];
+    if (!cardKnown('wio')) ask.push('Wio credit card'); if (!cardKnown('share')) ask.push('ENBD SHARE card');
+    if (ask.length && allTx().length) h += '<div class="card"><div class="card-head"><h2>One thing to set up</h2></div><p class="small muted an-sub">I couldn’t recognise your <b>' + ask.join('</b> or <b>') + '</b> in your payments, so its cashback isn’t counted yet. Pick the card from the list once.</p><button class="btn primary" data-cbrules="1">Choose my cards</button></div>';
+
+    var unclear = list.filter(function (t) { return map[t.id] && map[t.id].unclear; }).sort(byDateDesc);
+    if (unclear.length) h += '<div class="card"><div class="card-head"><h2>What were these Noon orders?</h2></div><p class="small muted an-sub">The message only says “Noon”. Food earns ' + pctText(Cashback.pctOf('noonFood', cashCfg())) + ', groceries ' + pctText(Cashback.pctOf('noonGroc', cashCfg())) + '.</p>' +
+      unclear.slice(0, 8).map(function (t) {
+        return '<div class="noon-q"><div><b>' + money2(t.amount, t.currency || home()) + '</b> <span class="tiny muted">' + esc(new Date(t.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
+          '<div class="seg mini"><button data-noon="food" data-tx="' + esc(t.id) + '">🍔 Food</button><button data-noon="groc" data-tx="' + esc(t.id) + '">🛒 Groceries</button><button data-noon="other" data-tx="' + esc(t.id) + '">Other</button></div></div>';
+      }).join('') + (unclear.length > 8 ? '<p class="tiny muted">' + (unclear.length - 8) + ' more after these.</p>' : '') + '</div>';
+
+    var ws = walletTotals(list), ever = {};
+    walletTotals(all).forEach(function (w) { ever[w.name] = w; });
+    ws = ws.concat(Object.keys(ever).filter(function (k) { return !ws.some(function (w) { return w.name === k; }); }).map(function (k) { return { name: k, amt: 0, n: 0, list: [] }; }));
+    h += '<div class="card"><div class="card-head"><h2>Where it adds up</h2><button class="link" data-cbrules="1">Edit rules</button></div>' + (ws.length ? walletBars(ws, function (w) { return plural(w.n, 'payment') + ' this month · ' + money(ever[w.name].amt) + ' in all your records'; }) : '<div class="empty-state">No cashback found yet.</div>') + '</div>';
+
+    var tab = state.cbTab || 'earned';
+    var shown = list.filter(function (t) { var c = map[t.id]; if (!c) return false; return tab === 'edited' ? c.edited : tab === 'none' ? t.type === 'debit' && !c.total && Cashback.NOT_PURCHASE.indexOf(t.category) < 0 : Math.abs(c.total) > 0.001; }).sort(byDateDesc);
+    h += '<div class="card"><div class="card-head"><h2>Payments</h2></div><div class="seg an-seg cb-seg">' + [['earned', 'With cashback'], ['none', 'Without'], ['edited', 'Edited']].map(function (x) { return '<button data-cbtab="' + x[0] + '"' + (tab === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>' +
+      '<p class="hint">Tap a payment to change its cashback</p><div class="tx-list cb-list">' + (shown.length ? shown.slice(0, 150).map(function (t) {
+        var c = map[t.id], on = c.parts.filter(function (p) { return !p.off && p.amt; });
+        return '<div class="tx" data-id="' + esc(t.id) + '"><div class="ico">' + icon(t.category) + '</div><div style="min-width:0"><div class="m">' + esc(t.merchant) + '</div><div class="meta">' + shortDate(new Date(t.date)) + ' · ' +
+          (on.length ? on.map(function (p) { return esc(p.label) + (p.pct ? ' ' + pctText(p.pct) : ''); }).join(' + ') : esc(t.category)) + (c.edited ? ' · edited' : '') + '</div></div>' +
+          '<div class="amt"><span class="' + (c.total > 0 ? 'pos' : c.total < 0 ? 'neg' : 'muted') + '">' + (c.total > 0 ? '+' : c.total < 0 ? '−' : '') + cash2(Math.abs(c.total)) + '</span><div class="approx">of ' + money2(t.amount, t.currency || home()) + '</div></div></div>';
+      }).join('') : '<div class="empty-state">Nothing here this month.</div>') + '</div></div>';
+    $('cbBody').innerHTML = h;
+  }
+
+  function openRules() {
+    var cfg = JSON.parse(JSON.stringify(cashCfg())), list = pairs().merged.map(norm), found = Cashback.cards(list).slice(0, 24);
+    var custom = cfg.custom || [];
+    var row = function (c) { return '<div class="cr" data-id="' + esc(c.id) + '"><input type="text" class="crN" placeholder="Name, e.g. Talabat" aria-label="Name" value="' + esc(c.n || '') + '"><input type="text" class="crW" placeholder="Shop name contains" aria-label="Shop name contains" value="' + esc(c.w || '') + '"><span class="pct"><input type="number" inputmode="decimal" step="any" min="0" max="100" class="crP" aria-label="Percent" value="' + (c.p || '') + '">%</span><button type="button" class="icon-btn crX" aria-label="Remove">✕</button></div>'; };
+    var picker = function (which, title) {
+      return '<label>' + title + '</label><div class="cards-pick" data-which="' + which + '">' + (found.length ? found.map(function (c) {
+        var on = Cashback.onCard(c.sample, which, cfg);
+        return '<button type="button" class="ck' + (on ? ' on' : '') + '" data-k="' + esc(c.key) + '">' + esc(c.bank || 'Bank not named') + (c.account ? ' ••' + esc(c.account) : '') + '<small>' + esc(c.mode || 'account') + ' · ' + plural(c.n, 'payment') + '</small></button>';
+      }).join('') : '<p class="tiny muted">No cards seen yet.</p>') + '</div>';
+    };
+    openSheet('<h3>Cashback rules</h3><p class="small muted">Used for every payment, old and new. To change just one payment, tap that payment instead.</p>' +
+      Cashback.RULES.map(function (r) { return '<div class="rule"><span>' + esc(r.label) + '</span><span class="pct"><input type="number" inputmode="decimal" step="any" min="0" max="100" data-rule="' + r.id + '" aria-label="' + esc(r.label) + ' percent" value="' + Cashback.pctOf(r.id, cfg) + '">%</span></div>'; }).join('') +
+      '<p class="tiny muted">SHARE card shops: Carrefour, Vox, Ski Dubai, Magic Planet, Soco, Explorers.</p>' +
+      picker('wio', 'Which of these is your Wio credit card?') + picker('share', 'Which of these is your ENBD SHARE card?') +
+      '<label class="check"><input type="checkbox" id="crStack"' + (cfg.stack === false ? '' : ' checked') + '> <span>Add platform and card cashback together <span class="tiny muted">(Noon food paid by Wio card: 20% + 2%). Off: only the higher one counts.</span></span></label>' +
+      '<label>Other platforms</label><div id="crList">' + custom.map(row).join('') + '</div><button type="button" class="btn" id="crAdd">＋ Add a platform</button>' +
+      '<button class="btn primary" id="crSave">Save rules</button>',
+      function (root) {
+        var touched = {};
+        root.querySelectorAll('.ck').forEach(function (b) { b.onclick = function () { b.classList.toggle('on'); touched[b.parentNode.dataset.which] = 1; }; });
+        $('crList').onclick = function (e) { var x = e.target.closest('.crX'); if (x) x.parentNode.remove(); };
+        $('crAdd').onclick = function () { $('crList').insertAdjacentHTML('beforeend', row({ id: 'c' + Date.now().toString(36) })); $('crList').lastChild.querySelector('input').focus(); };
+        $('crSave').onclick = function () {
+          var rules = {}, bad = false, own = [];
+          root.querySelectorAll('[data-rule]').forEach(function (i) {
+            var v = parseFloat(i.value === '' ? '0' : i.value), r = Cashback.RULES.find(function (x) { return x.id === i.dataset.rule; });
+            if (!(v >= 0 && v <= 100)) bad = true; else if (v !== r.pct) rules[r.id] = v;
+          });
+          root.querySelectorAll('.cr').forEach(function (d) {
+            var n = d.querySelector('.crN').value.trim(), w = d.querySelector('.crW').value.trim() || n, p = parseFloat(d.querySelector('.crP').value);
+            if (!n && !w) return;
+            if (!(p >= 0 && p <= 100)) { bad = true; return; }
+            own.push({ id: d.dataset.id, n: n || w, w: w, p: p });
+          });
+          if (bad) { toast('Percentages must be between 0 and 100'); return; }
+          var picks = {};
+          root.querySelectorAll('.cards-pick').forEach(function (d) { if (touched[d.dataset.which]) picks[d.dataset.which] = [].map.call(d.querySelectorAll('.ck.on'), function (b) { return b.dataset.k; }); });
+          var stack = $('crStack').checked;
+          closeSheet();
+          saveCash(function (c) {
+            c.rules = rules; c.custom = own; c.stack = stack; c.cards = c.cards || {};
+            Object.keys(picks).forEach(function (k) { if (picks[k].length) c.cards[k] = picks[k]; else delete c.cards[k]; });
+          }, 'Cashback rules saved').catch(function () {});
+        };
+      });
+    $('sheet').scrollTop = 0;
+  }
+
+  // --------------------------------------------------------------------------
   // Analytics (numbers come from analytics.js)
   // --------------------------------------------------------------------------
   var drills = [];
@@ -664,6 +825,19 @@
       return '<div class="an-cat"' + drill(r.merchant, r.list) + '><div class="ico">' + icon(r.cat) + '</div><div class="grow"><div class="name">' + esc(r.merchant) + '</div><div class="tiny muted">seen ' + r.times + ' times · next around ' + shortDate(r.next) + '</div></div><div class="right"><div class="val">' + money(r.v) + '</div></div></div>';
     }).join('') + '</div>');
 
+    // Cashback
+    var inP = visibleTx().filter(function (t) { var d = new Date(t.date); return counts(t) && d >= a.start && d <= new Date() && (!everyday || cfg.cats.indexOf(t.category) >= 0); });
+    var cbT = cashSum(inP), cbW = walletTotals(inP), cc = cashCfg(), missed = 0, missL = [];
+    if (cardKnown('share')) inP.forEach(function (t) {
+      var x = norm(t); if (t.type !== 'debit' || !(t.bank || t.account) || !Cashback.isShareShop(t.merchant) || Cashback.onCard(x, 'share', cc)) return;
+      var got = cashMap()[t.id].parts.reduce(function (s, p) { return s + (/^wio/.test(p.id) || p.own ? p.amt : 0); }, 0), more = x.v * Cashback.pctOf('share', cc) / 100 - got;
+      if (more > 0) { missed += more; missL.push(x); }
+    });
+    h += anCard('Your cashback', cbT > 0 ? '<b>' + money(cbT) + '</b> back on ' + money(a.spent) + ', about <b>' + (cbT / Math.max(1, a.spent) * 100).toFixed(1) + '%</b>. That makes your net spend <b>' + money(a.spent - cbT) + '</b>. Estimated from your rules.' : 'No cashback found in this period.',
+      (cbW.length ? walletBars(cbW, function (w) { return Math.round(w.amt / cbT * 100) + '% of your cashback · ' + plural(w.n, 'payment'); }) + '<p class="small muted cb-mt">Each month</p><div class="chart" id="anCash"></div>' : '') +
+      (missed >= 1 ? '<div class="find cb-mt"' + drill('Could have used the SHARE card', missL) + '><span>💡</span><div>Paying with your <b>SHARE card</b> at its shops would have given you about <b>' + money(missed) + '</b> more on ' + plural(missL.length, 'payment') + '. Tap to see them.</div></div>' : '') +
+      '<button class="link cb-mt" data-goto="cashback">Open Cashback ›</button>');
+
     // Unusual
     if (a.unusual.length) h += anCard('Bigger than usual', 'At least 3 times what you normally pay in that category.', '<div class="an-list">' + a.unusual.slice(0, 6).map(function (u) {
       return '<div class="an-cat"' + drill(u.tx.merchant, [u.tx]) + '><div class="ico">' + icon(u.tx.cat) + '</div><div class="grow"><div class="name">' + esc(u.tx.merchant) + '</div><div class="tiny muted">' + shortDate(u.tx.date) + ' · usual ' + esc(u.tx.cat) + ' payment is ' + money(u.usual) + '</div></div><div class="right"><div class="val">' + money(u.tx.v) + '</div><div class="tiny delta-up">' + u.times.toFixed(1) + '×</div></div></div>';
@@ -677,6 +851,10 @@
     body.innerHTML = h;
 
     lineChart($('anMonth'), mo);
+    if ($('anCash')) barChart($('anCash'), a.months.map(function (m) {
+      var k = monthKey(m), l = visibleTx().filter(function (t) { return inMonth(t, k) && (!everyday || cfg.cats.indexOf(t.category) >= 0); }), v = Math.max(0, cashSum(l));
+      return { label: monthName(k, true).split(' ')[0], value: v, tipHtml: monthName(k) + '<br><b>' + money(v) + '</b> cashback' };
+    }), { height: 140, labelEvery: 1 });
     barChart($('anWeek'), a.weekdays.map(function (w) {
       return { label: w.name, value: w.avg, drill: { title: w.name + ' spending', list: w.list }, tipHtml: w.name + '<br><b>' + money(w.avg) + '</b> on average<br><span class="tip-hint">' + money(w.total) + ' over ' + plural(w.days, 'day') + '</span>' };
     }), { height: 170, labelEvery: 1 });
@@ -830,6 +1008,7 @@
   function openSheet(html, onMount) {
     $('sheetBody').innerHTML = html;
     $('sheet').hidden = false; $('sheetBackdrop').hidden = false;
+    $('sheet').scrollTop = 0;
     document.body.style.overflow = 'hidden';
     if (onMount) onMount($('sheetBody'));
   }
@@ -852,6 +1031,7 @@
       '<dl class="kv"><dt>When</dt><dd>' + d.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + '</dd>' +
       (t.bank ? '<dt>Account</dt><dd>' + esc(t.bank) + (t.account ? ' ••' + esc(t.account) : '') + '</dd>' : '') +
       '<dt>Mode</dt><dd>' + esc(t.mode || '—') + '</dd><dt>Source</dt><dd>' + esc(t.source) + '</dd>' + (t.ref ? '<dt>Ref</dt><dd>' + esc(t.ref) + '</dd>' : '') + '</dl>' +
+      (t.type === 'debit' || t.category === 'Refund' ? '<div class="cb-box" id="eCash"></div>' : '') +
       '<label>Merchant name<input type="text" id="eMerchant" value="' + esc(t.merchant) + '"></label>' +
       '<label>Category</label>' + catChips(t.category) +
       '<label class="check"><input type="checkbox" id="eRemember" checked> Always use this category for “' + esc(t.merchant) + '”' + (same > 1 ? ' (' + same + ' transactions)' : '') + '</label>' +
@@ -860,19 +1040,21 @@
       (t.raw ? '<div class="raw">' + esc(t.raw) + '</div>' : '') +
       '<div class="actions"><button class="btn danger-outline" id="eDelete">Delete</button><button class="btn primary" id="eSave">Save</button></div>',
       function (root) {
-        var chosen = t.category;
+        var chosen = t.category, cash = cashEditor(t);
         root.querySelectorAll('.cat-chip').forEach(function (b) {
-          b.onclick = function () { root.querySelectorAll('.cat-chip').forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); chosen = b.dataset.c; };
+          b.onclick = function () { root.querySelectorAll('.cat-chip').forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); chosen = b.dataset.c; if (cash) cash.draw(chosen); };
         });
         $('eSave').onclick = function () {
           var fields = { note: $('eNote').value.trim(), ignored: $('eIgnore').checked };
           var newMerchant = $('eMerchant').value.trim();
           if (newMerchant && newMerchant !== t.merchant) fields.merchant = newMerchant;
           if (chosen !== t.category || $('eRemember').checked) fields.category = chosen;
+          var ov = cash && cash.changed();
+          if (ov && ov.bad) { toast('Cashback must be between 0 and 100%'); return; }
           closeSheet();
           refresh('update', { id: t.id, fields: fields, remember: $('eRemember').checked && !!fields.category }, function (j) {
             return j.changed > 1 ? 'Saved · updated ' + j.changed + ' transactions' : 'Saved';
-          }).catch(function () {});
+          }).then(function () { if (ov) return setOverride(t.id, ov.value, 'Cashback saved'); }).catch(function () {});
         };
         $('eDelete').onclick = function () {
           if (!confirm('Delete this transaction? This cannot be undone.')) return;
@@ -880,6 +1062,48 @@
           refresh('delete', { id: t.id }, 'Deleted').catch(function () {});
         };
       });
+  }
+
+  /** Cashback part of the transaction panel: untick a default, or add your own % or amount. */
+  function cashEditor(t) {
+    var box = $('eCash'); if (!box) return null;
+    var o = JSON.parse(JSON.stringify(getOverride(t.id))), before = JSON.stringify(o), off = o.x || [], refund = t.type !== 'debit', base = norm(t);
+    box.innerHTML = '<div class="cb-head"><b>Cashback</b><span id="cTotal"></span></div><div id="cParts"></div>' + (refund ? '' :
+      '<div class="cb-own"><label>Add your own %<input type="number" inputmode="decimal" step="any" min="0" max="100" id="cPct" placeholder="e.g. 15" value="' + (o.p || '') + '"></label>' +
+      '<label>or amount (' + home() + ')<input type="number" inputmode="decimal" step="any" min="0" id="cAmt" placeholder="e.g. 20" value="' + (o.a || '') + '"></label></div>' +
+      '<label>Offer name (optional)<input type="text" id="cLbl" maxlength="30" placeholder="e.g. Weekend bank offer" value="' + esc(o.l || '') + '"></label>');
+    function read() {
+      var r = {};
+      if (off.length) r.x = off.slice();
+      if (!refund) {
+        var p = parseFloat($('cPct').value), a = parseFloat($('cAmt').value), l = $('cLbl').value.trim();
+        if (p) r.p = p; if (a) r.a = a; if (l && (p || a)) r.l = l; if (o.k) r.k = o.k;
+      }
+      return r;
+    }
+    function draw(cat) {
+      if (cat) base.cat = cat;
+      var r = refund ? cashMap()[t.id] || { parts: [], total: 0 } : Cashback.forPayment(base, cashCfg(), read());
+      if (refund) r = { parts: r.parts, total: r.parts.reduce(function (s, p) { p = refundPart(p); return s + (off.indexOf(p.id) >= 0 ? 0 : p.full); }, 0) };
+      var auto = r.parts.filter(function (p) { return !p.own; });
+      $('cParts').innerHTML = auto.length ? auto.map(function (p) {
+        var no = off.indexOf(p.id) >= 0, amt = refund ? refundPart(p).full : base.v * p.pct / 100;
+        return '<label class="check"><input type="checkbox" data-part="' + esc(p.id) + '"' + (no ? '' : ' checked') + '><span>' + esc(p.label) + ' ' + pctText(p.pct) + '</span><b>' + (amt < 0 ? '−' : '') + cash2(Math.abs(amt)) + '</b></label>';
+      }).join('') : '<p class="small muted">' + (refund ? 'No cashback to take back for this refund.' : 'No automatic cashback for this payment.') + '</p>';
+      $('cTotal').textContent = (r.total < 0 ? '−' : '') + cash2(Math.abs(r.total)) + (!refund && base.v ? ' · ' + (r.total / base.v * 100).toFixed(1) + '%' : '');
+    }
+    function refundPart(p) {
+      if (p.full == null) { var c = JSON.parse(JSON.stringify(cashCfg())); if (c.tx) { delete c.tx[t.id]; var tw = pairs().twin[t.id]; if (tw) delete c.tx[tw]; }
+        var m = Cashback.compute(allTx().map(norm), c, pairs().twin)[t.id], q = m && m.parts.find(function (x) { return x.id === p.id; }); p.full = q ? q.amt : 0; }
+      return p;
+    }
+    box.onchange = function (e) { var id = e.target.dataset.part; if (id) { off = off.filter(function (x) { return x !== id; }); if (!e.target.checked) off.push(id); draw(); } };
+    box.oninput = function (e) { if (!e.target.dataset.part) draw(); };
+    draw();
+    return { draw: draw, changed: function () {
+      var r = read(); if (r.p < 0 || r.p > 100 || r.a < 0) return { bad: true };
+      return JSON.stringify(r) === before || (!Object.keys(r).length && before === '{}') ? null : { value: r };
+    } };
   }
 
   function openAdd(prefill, onSubmit) {
@@ -982,7 +1206,7 @@
           b.__daily = { weekday: parseFloat($('dWeekday').value) || DEFAULT_DAILY.weekday, weekend: parseFloat($('dWeekend').value) || DEFAULT_DAILY.weekend, cats: picked.length ? picked : DEFAULT_DAILY.cats };
           root.querySelectorAll('input[data-c]').forEach(function (i) { var v = parseFloat(i.value); if (v > 0) b[i.dataset.c] = v; });
           closeSheet();
-          refresh('setBudgets', { budgets: b }, 'Budgets saved').catch(function () {});
+          saveBudgets(function (old) { Object.keys(old).forEach(function (k) { if (k.indexOf('__') === 0 && k !== '__daily') b[k] = old[k]; }); return b; }, 'Budgets saved').catch(function () {});
         };
       });
   }
@@ -1004,11 +1228,11 @@
   // --------------------------------------------------------------------------
   function exportCsv(onlyMonth) {
     var list = allTx().filter(function (t) { return !onlyMonth || inMonth(t, state.month); }).sort(function (a, b) { return new Date(a.date) - new Date(b.date); });
-    var head = ['Date', 'Time', 'Type', 'Amount', 'Currency', 'Amount (' + home() + ')', 'Merchant', 'Category', 'Mode', 'Bank', 'Account', 'Ref', 'Source', 'Counted', 'Note'];
+    var head = ['Date', 'Time', 'Type', 'Amount', 'Currency', 'Amount (' + home() + ')', 'Merchant', 'Category', 'Mode', 'Bank', 'Account', 'Ref', 'Source', 'Counted', 'Note', 'Cashback (' + home() + ')'];
     var lines = [head.join(',')].concat(list.map(function (t) {
       var d = new Date(t.date);
       return [d.toLocaleDateString('en-CA'), d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), t.type === 'credit' ? 'Received' : 'Spent',
-        t.amount, t.currency || home(), Math.round(conv(t) * 100) / 100, t.merchant, t.category, t.mode, t.bank, t.account ? "'" + t.account : '', t.ref ? "'" + t.ref : '', t.source, counts(t) ? 'Yes' : 'No', t.note
+        t.amount, t.currency || home(), Math.round(conv(t) * 100) / 100, t.merchant, t.category, t.mode, t.bank, t.account ? "'" + t.account : '', t.ref ? "'" + t.ref : '', t.source, counts(t) ? 'Yes' : 'No', t.note, Math.round(cashOf(t) * 100) / 100
       ].map(csvCell).join(',');
     }));
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -1093,7 +1317,7 @@
   function makeDemo() {
     var seed = 7; function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
     var M = [['Talabat', 'Food & Dining', 25, 120, 'Credit Card'], ['Deliveroo', 'Food & Dining', 30, 140, 'Credit Card'], ['Carrefour', 'Groceries', 40, 450, 'Debit Card'],
-      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 900, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
+      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 400, 'Credit Card'], ['Noon Food', 'Food & Dining', 30, 110, 'Credit Card'], ['Noon Minutes', 'Groceries', 25, 160, 'Credit Card'], ['Amazon.ae', 'Shopping', 40, 600, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
       ['Salik', 'Transport', 4, 8, 'Salik'], ['Enoc', 'Fuel', 80, 220, 'Debit Card'], ['Tim Hortons', 'Food & Dining', 15, 45, 'Debit Card'],
       ['Life Pharmacy', 'Health', 30, 250, 'Debit Card'], ['Vox Cinemas', 'Entertainment', 50, 180, 'Credit Card'], ['Ahmed Ali', 'Transfers', 100, 1500, 'Bank']];
     var tx = [], now = new Date(), id = 0;
@@ -1105,7 +1329,7 @@
         var dt = new Date(day.getTime() + (8 + rnd() * 14) * 3600000);
         if (dt > now) continue;
         tx.push({ id: 'd' + (id++), date: dt.toISOString(), type: 'debit', amount: Math.round(m[2] + rnd() * (m[3] - m[2])), merchant: m[0], category: m[1], mode: m[4],
-          bank: m[4] === 'Credit Card' ? 'Mashreq' : 'Emirates NBD', account: m[4] === 'Credit Card' ? '5678' : '1234', currency: 'AED', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
+          bank: m[0] === 'Vox Cinemas' ? 'Emirates NBD' : m[4] === 'Credit Card' ? 'Wio' : 'Emirates NBD', account: m[0] === 'Vox Cinemas' ? '9012' : m[4] === 'Credit Card' ? '5678' : '1234', currency: 'AED', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
           raw: m[4] === 'Credit Card' ? 'Your Cr.Card XXX5678 was used for AED' + m[2] + '.00 at ' + m[0].toUpperCase() + ',DUBAI-AE. Avl Cr. Limit is AED 18,880.00.' : '' });
         var last = tx[tx.length - 1];
         if (last.source === 'SMS' && rnd() > .6) tx.push(Object.assign({}, last, { id: 'd' + (id++), source: 'Email', date: new Date(dt.getTime() + 4 * 60000).toISOString() }));
@@ -1149,6 +1373,16 @@
       var dm = e.target.closest('[data-daymode]');
       if (dm) { state.opts.dayMode = dm.dataset.daymode; save(LS_OPTS, state.opts); render(); return; }
       if (e.target.closest('#editDaily')) { openBudgets(); return; }
+      if (e.target.closest('[data-cbrules]')) { openRules(); return; }
+      var ct = e.target.closest('[data-cbtab]');
+      if (ct) { state.cbTab = ct.dataset.cbtab; renderCashback(); return; }
+      var nq = e.target.closest('[data-noon]');
+      if (nq) {
+        if (state.busy) return;
+        if (nq.dataset.noon === 'other') setOverride(nq.dataset.tx, Object.assign({}, getOverride(nq.dataset.tx), { k: 'o' }), 'Saved').catch(function () {});
+        else refresh('update', { id: nq.dataset.tx, fields: { category: nq.dataset.noon === 'food' ? 'Food & Dining' : 'Groceries' }, remember: false }, 'Saved').catch(function () {});
+        return;
+      }
       var rg = e.target.closest('[data-range]');
       if (rg) { state.opts.range = +rg.dataset.range; save(LS_OPTS, state.opts); render(); return; }
       var sco = e.target.closest('[data-anscope]');
@@ -1171,7 +1405,7 @@
       if (cat) { state.catFilter = state.catFilter === cat.dataset.cat ? '' : cat.dataset.cat; syncFilters(); render(); return; }
       var mer = e.target.closest('[data-merchant]');
       if (mer) { state.search = ''; state.catFilter = ''; $('search').value = ''; state.view = 'tx'; state.search = mer.dataset.merchant; $('search').value = state.search; render(); return; }
-      var go = e.target.closest('[data-goto]'); if (go) { state.view = go.dataset.goto; render(); return; }
+      var go = e.target.closest('[data-goto]'); if (go) { state.view = go.dataset.goto; window.scrollTo(0, 0); render(); return; }
       var tb = e.target.closest('[data-table]'); if (tb) { showTable(tb.dataset.table); return; }
       var rv = e.target.closest('.review-item [data-act]');
       if (rv) {

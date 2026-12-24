@@ -55,9 +55,13 @@
         <div class="hero-sub" id="heroDelta"></div>
         <div class="hero-src" id="heroSource"></div>
       </div>
+      <button class="card cash-strip" data-goto="cashback" id="cashStrip">
+        <span class="cs-eq"><span><small>Spent</small><b id="csSpent"></b></span><i>−</i><span><small>Cashback</small><b class="pos" id="csBack"></b></span><i>=</i><span><small>Net spend</small><b class="cs-net" id="csNet"></b></span></span>
+        <span class="cs-note" id="csNote"></span>
+      </button>
       <div class="tiles">
         <div class="tile"><div class="tile-label">Received</div><div class="tile-value" id="tReceived">—</div></div>
-        <div class="tile"><div class="tile-label">Net</div><div class="tile-value" id="tNet">—</div></div>
+        <div class="tile"><div class="tile-label">Received − spent</div><div class="tile-value" id="tNet">—</div></div>
         <div class="tile"><div class="tile-label" id="tAvgLabel">Avg / day</div><div class="tile-value" id="tAvg">—</div></div>
         <div class="tile"><div class="tile-label">Transactions</div><div class="tile-value" id="tCount">—</div></div>
       </div>
@@ -105,6 +109,9 @@
       <p class="tiny muted an-note" id="anNote"></p>
       <div id="anBody" class="an-body"></div>
     </section>
+
+    <!-- Cashback -->
+    <section class="view" id="view-cashback" hidden><div id="cbBody" class="an-body"></div></section>
 
     <!-- Transactions -->
     <section class="view" id="view-tx" hidden>
@@ -190,6 +197,7 @@
   <nav class="tabs" id="tabs" hidden>
     <button data-view="overview" class="on"><span>◔</span>Overview</button>
     <button data-view="analytics"><span>◮</span>Analytics</button>
+    <button data-view="cashback"><span>↺</span>Cashback</button>
     <button data-view="tx"><span>☰</span>Transactions</button>
     <button data-view="review"><span>⚑</span>Review<b class="badge" id="reviewBadge" hidden></b></button>
     <button data-view="settings"><span>⚙</span>Settings</button>
@@ -206,6 +214,7 @@
 <div class="tooltip" id="tooltip" hidden></div>
 
 <script src="analytics.js"></script>
+<script src="cashback.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
