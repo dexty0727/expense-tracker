@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 10;
+  var APP_VERSION = 11;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -222,7 +222,8 @@
     var src = state.opts.source || 'all', data = state.data;
     if (_vis.data === data && _vis.src === src) return _vis.list;
     var all = allTx(), p = src === 'all' ? pairs() : null;
-    var list = src === 'sms' ? all.filter(function (t) { return t.source === 'SMS'; }) : src === 'email' ? all.filter(function (t) { return t.source === 'Email'; }) : p.merged;
+    // Entries you typed in yourself belong in every view; only the automatic ones are split by SMS / Gmail
+    var list = src === 'sms' ? all.filter(function (t) { return t.source !== 'Email'; }) : src === 'email' ? all.filter(function (t) { return t.source !== 'SMS'; }) : p.merged;
     _vis = { data: data, src: src, list: list, hide: p ? p.hide : {} };
     return list;
   }
@@ -356,7 +357,7 @@
       } else if (!s.n) delta = 'No transactions yet';
     }
     $('heroDelta').innerHTML = delta;
-    var srcName = { all: 'SMS + Gmail', sms: 'SMS only', email: 'Gmail only' }[state.opts.source || 'all'];
+    var srcName = { all: 'SMS + Gmail', sms: 'SMS + added by you', email: 'Gmail + added by you' }[state.opts.source || 'all'];
     var nd = dupsIn(state.month);
     $('heroSource').textContent = srcName + (nd ? ' · ' + nd + ' duplicate' + (nd > 1 ? 's' : '') + ' merged' : '');
 
@@ -1136,7 +1137,15 @@
           if (dv === iso) dt = new Date();
           var payload = { type: type, amount: amt, merchant: $('aMerchant').value.trim() || 'Cash', date: dt.toISOString(), category: chosen, mode: prefill.mode || 'Cash', currency: $('aCur').value };
           closeSheet();
-          (onSubmit || function (p) { return refresh('add', p, 'Added'); })(payload).catch(function () {});
+          (onSubmit || function (p) {
+            var n0 = state.data && state.data.transactions ? state.data.transactions.length : 0;
+            return refresh('add', p, function (j) {
+              // Show the month it was added to, so it's on screen straight away
+              var k = monthKey(dt);
+              if (k !== state.month) { state.month = k; render(); }
+              return (j.transactions || []).length > n0 ? 'Added to ' + monthName(k) : 'Saved, but it didn’t come back from the Google Sheet. Tap ⟳ at the top to refresh.';
+            });
+          })(payload).catch(function () {});
         };
         setTimeout(function () { if (!prefill.amount) $('aAmount').focus(); }, 250);
       });
