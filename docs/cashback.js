@@ -23,6 +23,7 @@
   function cardKey(t) { return t.account ? '#' + String(t.account).slice(-4) : (t.bank || '') + '|' + (t.mode || ''); }
   function isCard(t) { return /card/i.test(t.mode || '') && !/debit/i.test(t.mode || ''); }
   function onCard(t, which, cfg) {
+    if (t.paid) return t.paid === which;          // chosen on the payment itself: 'wio', 'share', 'bank:ADCB', 'cash'
     var picked = cfg.cards && cfg.cards[which];
     if (picked) return picked.indexOf(cardKey(t)) >= 0;
     return isCard(t) && (which === 'wio' ? /\bwio\b/i : /emirates nbd|\benbd\b/i).test(t.bank || '');
@@ -58,6 +59,7 @@
   /** Cashback for one payment, with the user's own changes applied. */
   function forPayment(t, cfg, o) {
     o = o || {};
+    if (o.b) t = Object.assign({}, t, { paid: o.b });
     var parts = defaults(t, cfg, o).map(function (p) {
       var off = (o.x || []).indexOf(p.id) >= 0;
       return { id: p.id, label: p.label, wallet: p.wallet, pct: p.pct, off: off, amt: off ? 0 : t.v * p.pct / 100 };

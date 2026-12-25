@@ -361,3 +361,11 @@ textarea:focus { border-color: var(--accent); }
 .cr .crN { grid-area: 1 / 1; } .cr .pct { grid-area: 1 / 2; } .cr .crX { grid-area: 1 / 3; } .cr .crW { grid-area: 2 / 1 / 3 / 4; }
 .cb-list .meta { white-space: normal; } .cb-list .tx { padding: 10px 0; }
 #crSave { margin-top: 18px; }
+
+/* ---- Paid with ---- */
+.pay-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pay-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 7px 12px; font-size: 12.5px; cursor: pointer; }
+.pay-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); font-weight: 700; }
+.pay-tag { font-weight: 600; color: var(--text-2); } .pay-tag.unk { color: var(--warning, #d9a400); }
+.bank-row { cursor: pointer; border-radius: 12px; }
+.bank-row.on { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent); }

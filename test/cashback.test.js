@@ -58,4 +58,8 @@ const buy = P('Amazon', 'Shopping', 200, wio), ref = P('Amazon', 'Refund', 100, 
 const m = C.compute([buy, ref, lone], {}); assert.equal(m[buy.id].total, 16); assert.equal(m[ref.id].total, -8); assert.equal(m[lone.id].total, 0);
 assert.equal(one(P('Salary', 'Income', 9000, { type: 'credit' })), undefined);
 assert.deepEqual(C.cards([nf, P('x', 'Other', 1, enbd), P('y', 'Other', 1, enbd)]).map(c => [c.key, c.n]), [['#9012', 2], ['#5678', 1]]);
+// Card chosen on the payment beats what the message said
+const pw = (b, x = {}) => { const t = P('Zara', 'Shopping', 100, x); return tot(t, { tx: { [t.id]: { b } } }); };
+assert.equal(pw('wio'), 2); assert.equal(pw('bank:ADCB', wio), 0); assert.equal(pw('cash', wio), 0);
+const sc = P('Carrefour', 'Groceries', 100, wio); assert.equal(tot(sc, { tx: { [sc.id]: { b: 'share' } } }), 8);
 console.log('CASHBACK OK');
