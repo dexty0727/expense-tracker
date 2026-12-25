@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 13;
+  var APP_VERSION = 14;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -117,7 +117,7 @@
 
   // Amazon Now is grocery delivery: move such payments from Shopping to Groceries, once each.
   // Done here so it works without updating the Google script; each payment is handled only once, so changing it back sticks.
-  var AMZ_NOW = /\b(amazon|amzn)[\s._-]*now\b/i, fixing = false, fixFailed = false;
+  var AMZ_NOW = /\b(amazon|amzn)[\s._-]*now\b|\bnoon[\s._-]*minutes\b/i, fixing = false, fixFailed = false;
   function autoFix() {
     if (fixing || fixFailed || !state.data || !state.conn || state.busy) return;
     var done = {}; ((state.data.budgets || {}).__autoGroc || []).forEach(function (id) { done[id] = 1; });
@@ -128,7 +128,7 @@
     move.reduce(function (p, t) { return p.then(function () { return api('update', { id: t.id, fields: { category: 'Groceries' }, remember: false }); }); }, Promise.resolve())
       .then(function () {
         return saveBudgets(function (b) { b.__autoGroc = (b.__autoGroc || []).concat(todo.map(function (t) { return t.id; })).slice(-2000); },
-          move.length ? (move.length === 1 ? '1 Amazon Now payment' : move.length + ' Amazon Now payments') + ' moved to Groceries' : null);
+          move.length ? (move.length === 1 ? '1 payment' : move.length + ' payments') + ' from Amazon Now / Noon Minutes moved to Groceries' : null);
       })
       .then(function () { fixing = false; }, function () { fixing = false; fixFailed = true; });
   }
@@ -254,7 +254,7 @@
 
   function monthStats(key, f) {
     f = f || {};
-    var spent = 0, received = 0, n = 0, byCat = {}, byMerchant = {}, byDay = {}, byDayBudget = {}, list = [], biggest = 0;
+    var spent = 0, received = 0, n = 0, byCat = {}, byMerchant = {}, byDay = {}, byDayBudget = {}, byDayFixed = {}, fixed = {}, fixedList = {}, list = [], biggest = 0;
     var bc = dailyCfg().cats;
     visibleTx().forEach(function (t) {
       if (!inMonth(t, key)) return;
@@ -274,10 +274,12 @@
       byMerchant[t.merchant] = (byMerchant[t.merchant] || 0) + v;
       var d = new Date(t.date).getDate();
       byDay[d] = (byDay[d] || 0) + v;
-      if (bc.indexOf(t.category) >= 0) byDayBudget[d] = (byDayBudget[d] || 0) + v;
+      var fx = fixedOf(t);
+      if (fx) { byDayFixed[d] = (byDayFixed[d] || 0) + v; fixed[fx] = (fixed[fx] || 0) + v; (fixedList[fx] = fixedList[fx] || []).push(t); }
+      else if (bc.indexOf(t.category) >= 0) byDayBudget[d] = (byDayBudget[d] || 0) + v;
     });
     delete byCat['Refund'];
-    return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay, byDayBudget: byDayBudget, list: list, biggest: biggest };
+    return { spent: Math.max(0, spent), received: received, n: n, byCat: byCat, byMerchant: byMerchant, byDay: byDay, byDayBudget: byDayBudget, byDayFixed: byDayFixed, fixed: fixed, fixedList: fixedList, list: list, biggest: biggest };
   }
 
   // --------------------------------------------------------------------------
@@ -326,6 +328,80 @@
   function dailyCfg() {
     var b = (state.data && state.data.budgets && state.data.budgets.__daily) || {};
     return { weekday: b.weekday > 0 ? +b.weekday : DEFAULT_DAILY.weekday, weekend: b.weekend > 0 ? +b.weekend : DEFAULT_DAILY.weekend, cats: Array.isArray(b.cats) && b.cats.length ? b.cats : DEFAULT_DAILY.cats };
+  }
+  // Fixed monthly spends: bills you plan for. On the day one is paid, that day's budget goes up by the same amount.
+  var DEFAULT_FIXED = [
+    { id: 'wifi', n: 'Wifi', b: 337, w: 'etisalat, e&, eand, du, wifi, internet, broadband' },
+    { id: 'dewa', n: 'DEWA + Aquacool (AC)', b: 650, w: 'dewa, aquacool, aqua cool' },
+    { id: 'carwash', n: 'Car cleaning', b: 30, w: 'car wash, carwash, car cleaning, car clean, car spa' },
+    { id: 'clean', n: 'Cleaning', b: 100, w: 'cleaning, justmop, helpling, maid' },
+    { id: 'fuel', n: 'Fuel', b: 500, w: 'fuel, enoc, eppco, adnoc, emarat, petrol' },
+    { id: 'salik', n: 'Salik', b: 120, w: 'salik' }
+  ];
+  function fixedCfg() { var f = state.data && state.data.budgets && state.data.budgets.__fixed; return Array.isArray(f) ? f : DEFAULT_FIXED; }
+  var _fx = {};
+  function fixedOf(t) {   // id of the fixed spend this payment belongs to, or ''
+    if (t.type !== 'debit') return '';
+    var cfg = fixedCfg();
+    if (_fx.cfg !== cfg) {
+      _fx = { cfg: cfg, m: cfg.map(function (f) {
+        var words = String(f.w || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        var cats = words.map(function (w) { return w; });
+        return { id: f.id, cats: cats, re: words.length ? new RegExp('(^|[^a-z0-9])(' + words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')([^a-z0-9]|$)', 'i') : null };
+      }) };
+    }
+    var m = ' ' + (t.merchant || '') + ' ', cat = String(t.category || '').toLowerCase(), mode = String(t.mode || '').toLowerCase();
+    for (var i = 0; i < _fx.m.length; i++) {
+      var f = _fx.m[i];
+      if (f.re && (f.re.test(m) || f.re.test(' ' + mode + ' ')) || f.cats.indexOf(cat) >= 0) return f.id;
+    }
+    return '';
+  }
+  function fixedTable(list, months) {
+    var cfg = fixedCfg(); if (!cfg.length) return '<p class="small muted">No fixed spends set.</p>';
+    var keys = []; for (var i = months - 1; i >= 0; i--) keys.push(shiftMonth(monthKey(new Date()), -i));
+    var sums = {}; keys.forEach(function (k) { sums[k] = {}; });
+    list.forEach(function (t) { if (!counts(t)) return; var id = fixedOf(t), k = monthKey(new Date(t.date)); if (id && sums[k]) sums[k][id] = (sums[k][id] || 0) + conv(t); });
+    var n0 = function (v) { return Math.round(v).toLocaleString('en-US'); };
+    var cell = function (v, b) { return '<td class="' + (v > b + 0.5 ? 'over-label' : v ? '' : 'muted') + '">' + (v ? n0(v) : '–') + '</td>'; };
+    var tot = {}; keys.forEach(function (k) { tot[k] = 0; });
+    var budget = cfg.reduce(function (s, f) { return s + (+f.b || 0); }, 0);
+    return '<div class="fx-wrap"><table class="fx-table"><thead><tr><th>' + esc(home()) + '</th><th>Plan</th>' + keys.map(function (k) { return '<th>' + monthName(k, true).split(' ')[0] + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      cfg.map(function (f) { return '<tr><td>' + esc(f.n) + '</td><td class="muted">' + n0(+f.b || 0) + '</td>' + keys.map(function (k) { var v = sums[k][f.id] || 0; tot[k] += v; return cell(v, +f.b || 0); }).join('') + '</tr>'; }).join('') +
+      '<tr class="fx-total"><td>Total</td><td>' + n0(budget) + '</td>' + keys.map(function (k) { return cell(tot[k], budget); }).join('') + '</tr></tbody></table></div>' +
+      '<p class="tiny muted">Red means more than planned. ' + monthName(keys[keys.length - 1], true).split(' ')[0] + ' is still running.</p>';
+  }
+  function renderFixed(s) {
+    var cfg = fixedCfg(), isCur = state.month === monthKey(new Date());
+    var total = 0, plan = 0;
+    var rows = cfg.map(function (f) {
+      var v = s.fixed[f.id] || 0, b = +f.b || 0; total += v; plan += b;
+      var over = v > b + 0.5, pct = b ? Math.min(100, v / b * 100) : (v ? 100 : 0);
+      return '<div class="bar-row"' + (s.fixedList[f.id] ? ' data-fixed="' + esc(f.id) + '"' : '') + '><div class="ico">' + (f.id === 'fuel' ? '⛽' : f.id === 'salik' ? '🚗' : f.id === 'wifi' ? '📶' : f.id === 'dewa' ? '💡' : f.id === 'carwash' ? '🧽' : '🧹') + '</div><div class="name">' + esc(f.n) + '</div>' +
+        '<div class="val">' + money(v) + '</div><div class="track"><div class="fill" style="width:' + pct.toFixed(1) + '%;' + (over ? 'background:var(--critical)' : '') + '"></div></div>' +
+        '<div class="sub">' + (over ? '<span class="over-label">⚠ ' + money(v - b) + ' over the plan of ' + money(b) + '</span>' : (v ? money(b - v) + ' left of ' : 'plan ') + money(b)) + '</div></div>';
+    }).join('');
+    $('fixedBody').innerHTML = (cfg.length ? '<p class="small ' + (total > plan + 0.5 ? 'over-label' : 'muted') + '">' + money(total) + ' of ' + money(plan) + ' planned' + (isCur ? ' so far' : '') + (total > plan + 0.5 ? ' · ' + money(total - plan) + ' over' : '') + '</p><div class="bars">' + rows + '</div>' : '<p class="small muted">No fixed spends set.</p>') +
+      '<p class="tiny muted">On the day one of these is paid, the daily budget goes up by the same amount.</p>';
+  }
+  function openFixed() {
+    var cfg = fixedCfg();
+    var row = function (f) { return '<div class="cr" data-id="' + esc(f.id) + '"><input type="text" class="crN" placeholder="Name, e.g. Gym" aria-label="Name" value="' + esc(f.n || '') + '"><span class="pct"><input type="number" inputmode="decimal" step="any" min="0" class="crP" aria-label="Monthly amount" value="' + (f.b || '') + '">' + esc(home()) + '</span><button type="button" class="icon-btn crX" aria-label="Remove">✕</button><input type="text" class="crW" placeholder="Shop name or category contains (comma between)" aria-label="Words" value="' + esc(f.w || '') + '"></div>'; };
+    openSheet('<h3>Fixed monthly spends</h3><p class="small muted">A payment whose shop name, category or payment type contains one of the words counts here. On that day the daily budget goes up by the amount paid.</p>' +
+      '<div id="fxList">' + cfg.map(row).join('') + '</div><button type="button" class="btn" id="fxAdd">＋ Add one</button><button class="btn primary" id="fxSave">Save</button>',
+      function () {
+        $('fxList').onclick = function (e) { var x = e.target.closest('.crX'); if (x) x.parentNode.remove(); };
+        $('fxAdd').onclick = function () { $('fxList').insertAdjacentHTML('beforeend', row({ id: 'f' + Date.now().toString(36) })); $('fxList').lastChild.querySelector('input').focus(); };
+        $('fxSave').onclick = function () {
+          var out = [];
+          $('fxList').querySelectorAll('.cr').forEach(function (d) {
+            var n = d.querySelector('.crN').value.trim(), w = d.querySelector('.crW').value.trim(), b = parseFloat(d.querySelector('.crP').value) || 0;
+            if (n || w) out.push({ id: d.dataset.id, n: n || w, b: b, w: w || n });
+          });
+          closeSheet();
+          saveBudgets(function (bd) { bd.__fixed = out; }, 'Fixed spends saved').catch(function () {});
+        };
+      });
   }
   function isWeekend(date) { var g = date.getDay(); return g === 5 || g === 6 || g === 0; }
   function dayBudget(d) { var c = dailyCfg(); return isWeekend(dayDate(d)) ? c.weekend : c.weekday; }
@@ -398,24 +474,26 @@
     var cfg = dailyCfg(), mode = state.opts.dayMode || 'budget';
     var catInBudget = !f.cat || cfg.cats.indexOf(f.cat) >= 0;
     var showLine = mode === 'budget' && catInBudget;
-    var daily = [], overDays = 0, countedDays = 0, bSpent = 0, bAllowed = 0;
+    var daily = [], overDays = 0, countedDays = 0, bSpent = 0, bAllowed = 0, fxTotal = 0;
     for (var d = 1; d <= dim; d++) {
-      var bspend = whole.byDayBudget[d] || 0, bud = dayBudget(d), fut = isCur && d > now.getDate();
+      var bspend = whole.byDayBudget[d] || 0, bud = dayBudget(d), fx = whole.byDayFixed[d] || 0, fut = isCur && d > now.getDate();
       var over = bspend > bud;
-      if (!fut) { countedDays++; bSpent += bspend; bAllowed += bud; if (over) overDays++; }
-      var val = mode === 'budget' && !f.cat ? bspend : monthCat.byDay[d] || 0;
+      if (!fut) { countedDays++; bSpent += bspend; bAllowed += bud; fxTotal += fx; if (over) overDays++; }
+      var bMode = mode === 'budget' && !f.cat, val = bMode ? bspend + fx : monthCat.byDay[d] || 0;
       var dt = dayDate(d);
-      daily.push({ key: d, value: val, budget: bud, over: over, weekend: isWeekend(dt), future: fut, selected: d === f.day,
+      daily.push({ key: d, value: val, budget: bud + fx, fixed: bMode ? fx : 0, over: over, weekend: isWeekend(dt), future: fut, selected: d === f.day,
         wk: dt.toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2),
         tipHtml: esc(dayLabel(d)) + '<br><b>' + money(val) + '</b>' + (mode === 'budget' && !f.cat ? ' on daily-budget items' : '') +
           '<br><span class="' + (over ? 'over-label' : 'tip-hint') + '">' + (over ? '⚠ Over budget: ' : 'Budget items: ') + money(bspend) + ' of ' + money(bud) + '</span>' +
+          (fx ? '<br><span class="tip-hint">Fixed spends ' + money(fx) + ': budget raised to ' + money(bud + fx) + '</span>' : '') +
           '<br><span class="tip-hint">Tap to ' + (d === f.day ? 'show the whole month' : 'see this day') + '</span>' });
     }
     dailyChart($('dailyChart'), daily, { showLine: showLine, anySelected: !!f.day, scrollTo: f.day || (isCur ? now.getDate() : 0) });
     $('dailyTitle').textContent = (mode === 'budget' && !f.cat ? 'Daily budget' : 'Daily spending') + (f.cat ? ' · ' + f.cat : '');
     document.querySelectorAll('[data-daymode]').forEach(function (b) { b.classList.toggle('on', b.dataset.daymode === mode); });
     $('dailySummary').innerHTML = countedDays ? (overDays ? '<span class="over-label">⚠ Over budget on ' + overDays + ' of ' + countedDays + ' days</span>' : '<span class="ok-label">✓ Within budget every day</span>') +
-      ' · budget items ' + money(bSpent) + ' of ' + money(bAllowed) + (isCur ? ' so far' : '') : '';
+      ' · budget items ' + money(bSpent) + ' of ' + money(bAllowed) + (isCur ? ' so far' : '') + (fxTotal && mode === 'budget' && !f.cat ? ' · grey part of a bar is a fixed spend (' + money(fxTotal) + '), with the budget raised to match' : '') : '';
+    renderFixed(whole);
     if (f.day) {
       var bsd = whole.byDayBudget[f.day] || 0, bd = dayBudget(f.day);
       $('heroDelta').innerHTML += '<div class="hero-budget ' + (bsd > bd ? 'over' : 'ok') + '">' + (bsd > bd ? '⚠ Over daily budget by ' + money(bsd - bd) : '✓ Within daily budget') +
@@ -591,8 +669,18 @@
   // Cashback (rules come from cashback.js). Saved inside the budgets setting so every phone shares it.
   // --------------------------------------------------------------------------
   function cashCfg() { return (state.data && state.data.budgets && state.data.budgets.__cashback) || {}; }
+  var BANK_WORDS = [[/emirates islamic|\beib\b/i, 'Emirates Islamic'], [/\brak\s*bank|rakbank/i, 'RAKBANK'], [/\bwio\b/i, 'Wio'], [/emirates nbd|\benbd\b/i, 'Emirates NBD'],
+    [/\badcb\b|abu dhabi commercial/i, 'ADCB'], [/\bfab\b|first abu dhabi/i, 'FAB'], [/mashreq/i, 'Mashreq'], [/\badib\b|abu dhabi islamic/i, 'ADIB'], [/\bdib\b|dubai islamic/i, 'DIB'],
+    [/\bcbd\b|commercial bank of dubai/i, 'CBD'], [/\bhsbc\b/i, 'HSBC'], [/\bliv\b/i, 'Liv']];
+  function bankName(t) {
+    if (t.bank) return t.bank;
+    var r = String(t.raw || ''); if (!r) return '';
+    for (var i = 0; i < BANK_WORDS.length; i++) if (BANK_WORDS[i][0].test(r)) return BANK_WORDS[i][1];
+    return '';
+  }
+  function smsTx() { return allTx().filter(function (t) { return t.source !== 'Email'; }); }  // Analytics and Cashback use SMS (and what you typed), not Gmail
   function norm(t) {
-    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: t.bank, account: t.account, mode: t.mode, ignored: !!t.ignored };
+    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: bankName(t), fixed: fixedOf(t), account: t.account, mode: t.mode, ignored: !!t.ignored };
   }
   var _cash = {};
   function cashMap() {
@@ -600,7 +688,7 @@
     return _cash.map;
   }
   // Which bank or card paid: chosen on the payment, remembered for the account, or read from the message
-  var PAY_BANKS = ['Emirates NBD', 'ADCB', 'FAB', 'Mashreq', 'RAKBANK', 'DIB', 'ADIB', 'CBD', 'HSBC', 'Liv', 'Wio'];
+  var PAY_BANKS = ['Emirates NBD', 'Emirates Islamic', 'ADCB', 'FAB', 'Mashreq', 'RAKBANK', 'DIB', 'ADIB', 'CBD', 'HSBC', 'Liv', 'Wio'];
   function acctKey(t) { return t.account ? '#' + String(t.account).slice(-4) : ''; }
   function paidOf(t) {
     var b = getOverride(t.id).b, c = cashCfg(), k = acctKey(t);
@@ -614,7 +702,7 @@
   function bankOf(t) {
     var b = paidOf(t);
     if (b) return b === 'wio' ? 'Wio' : b === 'share' ? 'Emirates NBD' : b === 'cash' ? 'Cash' : b.slice(5);
-    if (t.bank) return t.bank;
+    if (bankName(t)) return bankName(t);
     if (t.source === 'Manual' && /cash/i.test(t.mode || '')) return 'Cash';
     return 'Bank not named';
   }
@@ -725,20 +813,26 @@
 
   function renderCashback() {
     drills = [];
-    var map = cashMap(), all = pairs().merged, list = all.filter(function (t) { return inMonth(t, state.month) && counts(t); });
+    var map = cashMap(), all = smsTx(), list = all.filter(function (t) { return inMonth(t, state.month) && counts(t); });
     var total = cashSum(list), spent = 0;
     list.forEach(function (t) { if (t.type === 'debit') spent += conv(t); else if (t.category === 'Refund') spent -= conv(t); });
     var prev = cashSum(all.filter(function (t) { return inMonth(t, shiftMonth(state.month, -1)); }));
     var h = '<div class="hero card"><div class="hero-label">Cashback in ' + monthName(state.month) + '</div><div class="hero-value">' + cash2(total) + '</div>' +
       '<div class="hero-sub">' + (spent > 0 && total > 0 ? '<b>' + (total / spent * 100).toFixed(1) + '%</b> back on ' + money(spent) + ' spent. Net spend <b>' + money(spent - total) + '</b>.' : 'Nothing earned in this month yet.') + (prev > 0 ? ' The month before: ' + money(prev) + '.' : '') + '</div>' +
-      '<div class="hero-src">Estimated from your rules</div></div>';
+      '<div class="hero-src">Estimated from your rules · SMS only</div></div>';
 
+    var cc0 = cashCfg();
+    if (!(cc0.cards && cc0.cards.share)) {
+      var enb = Cashback.cards(smsTx().map(norm)).filter(function (c) { return c.account && (!c.bank || /emirates nbd|enbd/i.test(c.bank)); }).slice(0, 6);
+      if (enb.length) h += '<div class="card"><div class="card-head"><h2>Which is your ENBD SHARE card?</h2></div><p class="small muted an-sub">Tap it once. Every payment from that card then gets the SHARE card cashback, on both phones.</p><div class="cards-pick">' +
+        enb.map(function (c) { return '<button type="button" class="ck" data-sharepick="' + esc(c.key) + '">' + esc(c.bank || 'Bank not named') + ' ••' + esc(c.account) + '<small>' + esc(c.mode || 'account') + ' · ' + plural(c.n, 'payment') + '</small></button>'; }).join('') + '</div></div>';
+    }
     var ask = [];
-    if (!cardKnown('wio')) ask.push('Wio credit card'); if (!cardKnown('share')) ask.push('ENBD SHARE card');
+    if (!cardKnown('wio')) ask.push('Wio credit card');
     if (ask.length && allTx().length) h += '<div class="card"><div class="card-head"><h2>One thing to set up</h2></div><p class="small muted an-sub">I couldn’t recognise your <b>' + ask.join('</b> or <b>') + '</b> in your payments, so its cashback isn’t counted yet. Pick the card from the list once.</p><button class="btn primary" data-cbrules="1">Choose my cards</button></div>';
 
-    var unclear = list.filter(function (t) { return map[t.id] && map[t.id].unclear; }).sort(byDateDesc);
-    if (unclear.length) h += '<div class="card"><div class="card-head"><h2>What were these Noon orders?</h2></div><p class="small muted an-sub">The message only says “Noon”. Food earns ' + pctText(Cashback.pctOf('noonFood', cashCfg())) + ', groceries ' + pctText(Cashback.pctOf('noonGroc', cashCfg())) + '.</p>' +
+    var unclear = [];
+    if (unclear.length) h += '<div class="card"><div class="card-head"><h2>What were these Noon orders?</h2></div><p class="small muted an-sub">The message only says “Noon”. Food earns ' + '' + '.</p>' +
       unclear.slice(0, 8).map(function (t) {
         return '<div class="noon-q"><div><b>' + money2(t.amount, t.currency || home()) + '</b> <span class="tiny muted">' + esc(new Date(t.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
           '<div class="seg mini"><button data-noon="food" data-tx="' + esc(t.id) + '">🍔 Food</button><button data-noon="groc" data-tx="' + esc(t.id) + '">🛒 Groceries</button><button data-noon="other" data-tx="' + esc(t.id) + '">Other</button></div></div>';
@@ -763,7 +857,7 @@
   }
 
   function openRules() {
-    var cfg = JSON.parse(JSON.stringify(cashCfg())), list = pairs().merged.map(norm), found = Cashback.cards(list).slice(0, 24);
+    var cfg = JSON.parse(JSON.stringify(cashCfg())), list = smsTx().map(norm), found = Cashback.cards(list).slice(0, 24);
     var custom = cfg.custom || [];
     var row = function (c) { return '<div class="cr" data-id="' + esc(c.id) + '"><input type="text" class="crN" placeholder="Name, e.g. Talabat" aria-label="Name" value="' + esc(c.n || '') + '"><input type="text" class="crW" placeholder="Shop name contains" aria-label="Shop name contains" value="' + esc(c.w || '') + '"><span class="pct"><input type="number" inputmode="decimal" step="any" min="0" max="100" class="crP" aria-label="Percent" value="' + (c.p || '') + '">%</span><button type="button" class="icon-btn crX" aria-label="Remove">✕</button></div>'; };
     var picker = function (which, title) {
@@ -774,7 +868,7 @@
     };
     openSheet('<h3>Cashback rules</h3><p class="small muted">Used for every payment, old and new. To change just one payment, tap that payment instead.</p>' +
       Cashback.RULES.map(function (r) { return '<div class="rule"><span>' + esc(r.label) + '</span><span class="pct"><input type="number" inputmode="decimal" step="any" min="0" max="100" data-rule="' + r.id + '" aria-label="' + esc(r.label) + ' percent" value="' + Cashback.pctOf(r.id, cfg) + '">%</span></div>'; }).join('') +
-      '<p class="tiny muted">SHARE card shops: Carrefour, Vox, Ski Dubai, Magic Planet, Soco, Explorers.</p>' +
+      '<p class="tiny muted">Amazon 6% counts only when paid with an Emirates Islamic card. SHARE card 0.15% also covers Salik, parking and internet bills.</p>' +
       picker('wio', 'Which of these is your Wio credit card?') + picker('share', 'Which of these is your ENBD SHARE card?') +
       '<label class="check"><input type="checkbox" id="crStack"' + (cfg.stack === false ? '' : ' checked') + '> <span>Add platform and card cashback together <span class="tiny muted">(Noon food paid by Wio card: 20% + 2%). Off: only the higher one counts.</span></span></label>' +
       '<label>Other platforms</label><div id="crList">' + custom.map(row).join('') + '</div><button type="button" class="btn" id="crAdd">＋ Add a platform</button>' +
@@ -840,14 +934,14 @@
     document.querySelectorAll('[data-range]').forEach(function (b) { b.classList.toggle('on', +b.dataset.range === range); });
     document.querySelectorAll('[data-anscope]').forEach(function (b) { b.classList.toggle('on', b.dataset.anscope === scope); });
     drills = [];
-    var list = visibleTx().filter(counts).map(function (t) {
-      return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: t.bank, account: t.account };
+    var list = smsTx().filter(counts).map(function (t) {
+      return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: bankName(t), account: t.account, fixed: fixedOf(t) };
     });
     var a = Insights.compute(list, { now: new Date(), days: range, only: scope === 'everyday' ? cfg.cats : null, budgetCats: cfg.cats, weekday: cfg.weekday, weekend: cfg.weekend, scale: home() === 'INR' ? 20 : 1 });
     var body = $('anBody');
     if (a.empty || !a.n) { $('anNote').textContent = ''; body.innerHTML = '<div class="card empty-state">No spending found for this choice yet.</div>'; return; }
     var everyday = scope === 'everyday';
-    $('anNote').textContent = shortDate(a.start) + ' – ' + shortDate(a.end) + (a.shortHistory ? ' (your records start here)' : '') + (everyday ? ' · only ' + cfg.cats.join(', ') : '') +
+    $('anNote').textContent = 'SMS only · ' + shortDate(a.start) + ' – ' + shortDate(a.end) + (a.shortHistory ? ' (your records start here)' : '') + (everyday ? ' · only ' + cfg.cats.join(', ') : '') +
       (a.hasPrev ? ' · compared with the ' + range + ' days before' : ' · not enough history yet to compare with the period before');
     var h = '', noBills = everyday ? '' : ' Rent, loans, bills and transfers are left out.';
 
@@ -915,6 +1009,9 @@
       return '<div class="an-cat"' + drill(r.merchant, r.list) + '><div class="ico">' + icon(r.cat) + '</div><div class="grow"><div class="name">' + esc(r.merchant) + '</div><div class="tiny muted">seen ' + r.times + ' times · next around ' + shortDate(r.next) + '</div></div><div class="right"><div class="val">' + money(r.v) + '</div></div></div>';
     }).join('') + '</div>');
 
+    // Fixed monthly spends
+    if (!everyday) h += anCard('Fixed monthly spends', 'Each one raises that day’s budget, so it never shows as overspending day to day. Here you can see if the month stayed within your plan.', fixedTable(smsTx(), 3));
+
     // Spending by bank
     var byId = {}, banks = {};
     allTx().forEach(function (t) { byId[t.id] = t; });
@@ -940,13 +1037,8 @@
     }
 
     // Cashback
-    var inP = visibleTx().filter(function (t) { var d = new Date(t.date); return counts(t) && d >= a.start && d <= new Date() && (!everyday || cfg.cats.indexOf(t.category) >= 0); });
-    var cbT = cashSum(inP), cbW = walletTotals(inP), cc = cashCfg(), missed = 0, missL = [];
-    if (cardKnown('share')) inP.forEach(function (t) {
-      var x = norm(t); if (t.type !== 'debit' || !(t.bank || t.account) || !Cashback.isShareShop(t.merchant) || Cashback.onCard(x, 'share', cc)) return;
-      var got = cashMap()[t.id].parts.reduce(function (s, p) { return s + (/^wio/.test(p.id) || p.own ? p.amt : 0); }, 0), more = x.v * Cashback.pctOf('share', cc) / 100 - got;
-      if (more > 0) { missed += more; missL.push(x); }
-    });
+    var inP = smsTx().filter(function (t) { var d = new Date(t.date); return counts(t) && d >= a.start && d <= new Date() && (!everyday || cfg.cats.indexOf(t.category) >= 0); });
+    var cbT = cashSum(inP), cbW = walletTotals(inP), missed = 0, missL = [];
     h += anCard('Your cashback', cbT > 0 ? '<b>' + money(cbT) + '</b> back on ' + money(a.spent) + ', about <b>' + (cbT / Math.max(1, a.spent) * 100).toFixed(1) + '%</b>. That makes your net spend <b>' + money(a.spent - cbT) + '</b>. Estimated from your rules.' : 'No cashback found in this period.',
       (cbW.length ? walletBars(cbW, function (w) { return Math.round(w.amt / cbT * 100) + '% of your cashback · ' + plural(w.n, 'payment'); }) + '<p class="small muted cb-mt">Each month</p><div class="chart" id="anCash"></div>' : '') +
       (missed >= 1 ? '<div class="find cb-mt"' + drill('Could have used the SHARE card', missL) + '><span>💡</span><div>Paying with your <b>SHARE card</b> at its shops would have given you about <b>' + money(missed) + '</b> more on ' + plural(missL.length, 'payment') + '. Tap to see them.</div></div>' : '') +
@@ -957,16 +1049,11 @@
       return '<div class="an-cat"' + drill(u.tx.merchant, [u.tx]) + '><div class="ico">' + icon(u.tx.cat) + '</div><div class="grow"><div class="name">' + esc(u.tx.merchant) + '</div><div class="tiny muted">' + shortDate(u.tx.date) + ' · usual ' + esc(u.tx.cat) + ' payment is ' + money(u.usual) + '</div></div><div class="right"><div class="val">' + money(u.tx.v) + '</div><div class="tiny delta-up">' + u.times.toFixed(1) + '×</div></div></div>';
     }).join('') + '</div>');
 
-    // Cards and accounts
-    if (a.banks.length > 1) h += anCard('Cards and accounts', '', '<div class="bars">' + a.banks.slice(0, 8).map(function (x) {
-      return '<div class="bar-row"' + drill(x.name, x.list) + '><div class="ico">💳</div><div class="name">' + esc(x.name) + '</div><div class="val">' + money(x.v) + '</div><div class="track"><div class="fill grad" style="width:' + (x.v / a.banks[0].v * 100).toFixed(1) + '%"></div></div><div class="sub">' + Math.round(x.v / a.gross * 100) + '% · ' + plural(x.n, 'payment') + '</div></div>';
-    }).join('') + '</div>');
-
     body.innerHTML = h;
 
     lineChart($('anMonth'), mo);
     if ($('anCash')) barChart($('anCash'), a.months.map(function (m) {
-      var k = monthKey(m), l = visibleTx().filter(function (t) { return inMonth(t, k) && (!everyday || cfg.cats.indexOf(t.category) >= 0); }), v = Math.max(0, cashSum(l));
+      var k = monthKey(m), l = smsTx().filter(function (t) { return inMonth(t, k) && (!everyday || cfg.cats.indexOf(t.category) >= 0); }), v = Math.max(0, cashSum(l));
       return { label: monthName(k, true).split(' ')[0], value: v, tipHtml: monthName(k) + '<br><b>' + money(v) + '</b> cashback' };
     }), { height: 140, labelEvery: 1 });
     barChart($('anWeek'), a.weekdays.map(function (w) {
@@ -1074,6 +1161,7 @@
         var cls = 'bar' + (o.anySelected && !d.selected ? ' dim' : '') + (d.selected ? ' sel' : '') + (d.over ? ' over' : '');
         s += '<path class="' + cls + '" fill="' + (d.over ? 'var(--critical)' : 'url(#g-daily)') + '" style="animation-delay:' + Math.min(i * 12, 400) + 'ms" d="M' + x + ',' + y(0) + 'V' + (y(0) - h + r) + 'Q' + x + ',' + (y(0) - h) + ' ' + (x + r) + ',' + (y(0) - h) +
           'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + (y(0) - h) + ' ' + (x + bw) + ',' + (y(0) - h + r) + 'V' + y(0) + 'Z"/>';
+        if (d.fixed > 0) { var fh = Math.min(h, y(0) - y(d.fixed)); s += '<rect class="fixed-part" x="' + x + '" y="' + (y(0) - fh) + '" width="' + bw + '" height="' + fh + '"/>'; }
         if (d.over) s += '<text class="over-mark" x="' + (x + bw / 2) + '" y="' + (y(0) - h - 4) + '" text-anchor="middle">!</text>';
       } else s += '<g></g>';
       if (d.selected) s += '<rect class="sel-ring" x="' + (i * slot + 2) + '" y="' + (padT - 6) + '" width="' + (slot - 4) + '" height="' + (ih + 40) + '" rx="10"/>';
@@ -1451,7 +1539,7 @@
   function makeDemo() {
     var seed = 7; function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
     var M = [['Talabat', 'Food & Dining', 25, 120, 'Credit Card'], ['Deliveroo', 'Food & Dining', 30, 140, 'Credit Card'], ['Carrefour', 'Groceries', 40, 450, 'Debit Card'],
-      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 400, 'Credit Card'], ['Amazon Now', 'Shopping', 20, 90, 'Credit Card'], ['Noon Food', 'Food & Dining', 30, 110, 'Credit Card'], ['Noon Minutes', 'Groceries', 25, 160, 'Credit Card'], ['Amazon.ae', 'Shopping', 40, 600, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
+      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 400, 'Credit Card'], ['Amazon Now', 'Shopping', 20, 90, 'Credit Card'], ['Noon Food', 'Food & Dining', 30, 110, 'Credit Card'], ['Noon Minutes', 'Shopping', 25, 160, 'Credit Card'], ['Enoc', 'Fuel', 9, 120, 'Credit Card'], ['Salik', 'Transport', 6, 8, 'Salik'], ['Temu', 'Shopping', 3, 70, 'Credit Card'], ['Amazon.ae', 'Shopping', 40, 600, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
       ['Salik', 'Transport', 4, 8, 'Salik'], ['Enoc', 'Fuel', 80, 220, 'Debit Card'], ['Tim Hortons', 'Food & Dining', 15, 45, 'Debit Card'],
       ['Life Pharmacy', 'Health', 30, 250, 'Debit Card'], ['Vox Cinemas', 'Entertainment', 50, 180, 'Credit Card'], ['Ahmed Ali', 'Transfers', 100, 1500, 'Bank']];
     var tx = [], now = new Date(), id = 0;
@@ -1507,9 +1595,14 @@
       var dm = e.target.closest('[data-daymode]');
       if (dm) { state.opts.dayMode = dm.dataset.daymode; save(LS_OPTS, state.opts); render(); return; }
       if (e.target.closest('#editDaily')) { openBudgets(); return; }
+      if (e.target.closest('#editFixed')) { openFixed(); return; }
+      var fxr = e.target.closest('[data-fixed]');
+      if (fxr) { var fs = monthStats(state.month), fl = (fs.fixedList[fxr.dataset.fixed] || []).map(norm), fc = fixedCfg().find(function (x) { return x.id === fxr.dataset.fixed; }); drills = [{ title: fc ? fc.n : 'Fixed spend', list: fl, note: 'fixed monthly spend' }]; openDrill(0); return; }
       if (e.target.closest('[data-cbrules]')) { openRules(); return; }
       var ct = e.target.closest('[data-cbtab]');
       if (ct) { state.cbTab = ct.dataset.cbtab; renderCashback(); return; }
+      var sp = e.target.closest('[data-sharepick]');
+      if (sp) { if (state.busy) return; saveCash(function (c) { c.cards = c.cards || {}; c.cards.share = []; rememberPay(c, sp.dataset.sharepick, 'share'); }, 'SHARE card saved').catch(function () {}); return; }
       var nq = e.target.closest('[data-noon]');
       if (nq) {
         if (state.busy) return;

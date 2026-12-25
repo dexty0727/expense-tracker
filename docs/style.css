@@ -369,3 +369,14 @@ textarea:focus { border-color: var(--accent); }
 .pay-tag { font-weight: 600; color: var(--text-2); } .pay-tag.unk { color: var(--warning, #d9a400); }
 .bank-row { cursor: pointer; border-radius: 12px; }
 .bank-row.on { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent); }
+
+/* ---- Fixed monthly spends ---- */
+.fixed-part { fill: var(--text-3); opacity: .75; pointer-events: none; }
+.fx-wrap { overflow-x: auto; }
+.fx-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fx-table th { font-size: 11px; font-weight: 600; color: var(--text-2); text-align: right; padding: 4px 6px; }
+.fx-table td { text-align: right; padding: 7px 6px; border-top: 1px solid var(--border); white-space: nowrap; }
+.fx-table td:first-child, .fx-table th:first-child { text-align: left; white-space: normal; padding-left: 0; }
+.fx-total td { font-weight: 800; }
+[data-fixed] { cursor: pointer; }
+.cr .crW { grid-area: 2 / 1 / 3 / 4; }

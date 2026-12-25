@@ -79,7 +79,7 @@
 
     // --- every day of the period
     var perDay = groupBy(cur, function (t) { return dkey(t.date); });
-    var budgetDay = groupBy(past.filter(function (t) { return t.type === 'debit' && t.date >= start && o.budgetCats.indexOf(t.cat) >= 0; }), function (t) { return dkey(t.date); });
+    var budgetDay = groupBy(past.filter(function (t) { return t.type === 'debit' && t.date >= start && o.budgetCats.indexOf(t.cat) >= 0 && !t.fixed; }), function (t) { return dkey(t.date); });
     var noSpend = 0, within = 0, streak = 0, best = 0, wdDays = [0, 0, 0, 0, 0, 0, 0], overBy = 0, overList = [];
     for (var i = 0; i < days; i++) {
       var d = addDays(start, i), k = dkey(d), w = wd(d);

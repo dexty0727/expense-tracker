@@ -576,7 +576,7 @@ function categorize(parsed, rules) {
   var m = (parsed.merchant || '').toLowerCase();
   if (rules && rules[m]) return rules[m];
   if (parsed.cardPayment) return 'Credit Card Bill';
-  if (parsed.type !== 'credit' && (parsed.amazonNow || /\b(amazon|amzn)[\s._-]*now\b/.test(m))) return 'Groceries';
+  if (parsed.type !== 'credit' && (parsed.amazonNow || /\b(amazon|amzn)[\s._-]*now\b|\bnoon[\s._-]*minutes\b/.test(m))) return 'Groceries';
   if (parsed.type === 'credit') {
     if (parsed.refund) return 'Refund';
     return 'Income';

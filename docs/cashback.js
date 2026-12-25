@@ -1,57 +1,55 @@
 /* Cashback rules. Pure calculations, no screen code, so they can be tested on their own.
-   A payment is { id, date: Date, type, v: amount in main currency, cat, merchant, bank, account, mode, ignored }.
+   A payment is { id, date: Date, type, v: amount in main currency, cat, merchant, bank, account, mode, ignored, paid }.
+   paid is the card or bank chosen on the payment: 'wio', 'share', 'bank:<name>' or 'cash'.
    cfg is what the user saved: { rules: {id: %}, cards: {wio: [cardKey], share: [cardKey]}, stack, custom: [{id,n,w,p}],
-                                 tx: { paymentId: { x: [rule ids switched off], p: extra %, a: extra amount, l: label, k: 'o' } } } */
+                                 tx: { paymentId: { b: paid, x: [rule ids switched off], p: extra %, a: extra amount, l: label, k: 'o' } } } */
 (function (root) {
   'use strict';
   var RULES = [
-    { id: 'noonFood', label: 'Noon food', wallet: 'Noon credits', pct: 20 },
-    { id: 'noonGroc', label: 'Noon groceries', wallet: 'Noon credits', pct: 5 },
-    { id: 'amazon', label: 'Amazon', wallet: 'Amazon', pct: 6 },
+    { id: 'noon', label: 'Noon (everything except Minutes)', wallet: 'Noon credits', pct: 20 },
+    { id: 'noonMin', label: 'Noon Minutes', wallet: 'Noon credits', pct: 5 },
+    { id: 'amazon', label: 'Amazon with Emirates Islamic card', wallet: 'Emirates Islamic (Amazon)', pct: 6 },
     { id: 'wio', label: 'Wio card', wallet: 'Wio credit card', pct: 2 },
     { id: 'wioGov', label: 'Wio card, government', wallet: 'Wio credit card', pct: 0.5 },
     { id: 'wioLow', label: 'Wio card: fuel, internet, DEWA, RTA', wallet: 'Wio credit card', pct: 0 },
-    { id: 'share', label: 'ENBD SHARE card', wallet: 'ENBD SHARE card', pct: 8 }
+    { id: 'share', label: 'ENBD SHARE card', wallet: 'ENBD SHARE card', pct: 8 },
+    { id: 'shareMid', label: 'SHARE card: Shua Al Madina, Fresh Find, Temu, Mark & Save', wallet: 'ENBD SHARE card', pct: 1.5 },
+    { id: 'shareLow', label: 'SHARE card: government, fuel, DEWA, Du, RTA', wallet: 'ENBD SHARE card', pct: 0.15 },
+    { id: 'rak', label: 'RAKBANK, all spends', wallet: 'RAKBANK', pct: 0.15 }
   ];
   var BY = {}; RULES.forEach(function (r) { BY[r.id] = r; });
   // Money that moves but isn't a purchase never earns cashback by itself
   var NOT_PURCHASE = ['Transfers', 'Own Transfer', 'Cash Withdrawal', 'Credit Card Bill', 'EMI & Loans', 'Investments', 'Income', 'Refund'];
-  var SHARE_SHOPS = /carr?efour|\bvox\b|ski dubai|magic planet|\bsoco\b|\bexplorer'?s?\b|\bmaf (hyper|carr)|majid al futtaim (hyper|carr|cinema|leisure)/i;
-  var LOW = /\benoc\b|\beppco\b|\badnoc\b|\bemarat\b|petrol|\bfuel\b|etisalat|\be& |\bdu\b|virgin mobile|wi-?fi|internet|broadband|\bdewa\b|\brta\b|\bsalik\b|\bnol\b|\bparkin\b|m-?parking/i;
+  var SHARE_MID = /shua\s*al[\s-]*madina|fresh\s*find|\btemu\b|mark\s*(and|&|n)?\s*save/i;
+  var LOW = /\benoc\b|\beppco\b|\badnoc\b|\bemarat\b|petrol|\bfuel\b|etisalat|\be& |\beand\b|\bdu\b|virgin mobile|wi-?fi|internet|broadband|\bdewa\b|\brta\b|\bsalik\b|\bnol\b|\bparkin\b|m-?parking/i;
   var GOV = /\bgov(t|ernment)?\b|ministry|municipality|\bgdrfa\b|\bicp\b|\bica\b|emirates id|\bamer\b|tas-?heel|\bmohre\b|dubai police|abu dhabi police|traffic fine|dubai courts?|dubai customs|dubai ?pay|dubai ?now|\bdld\b|land department|\bejari\b|\bkhda\b|\bdha\b|health authority|federal authority|dubai economy|\btamm\b|immigration|\bsewa\b|\baddc\b|\bfewa\b/i;
 
   function cardKey(t) { return t.account ? '#' + String(t.account).slice(-4) : (t.bank || '') + '|' + (t.mode || ''); }
   function isCard(t) { return /card/i.test(t.mode || '') && !/debit/i.test(t.mode || ''); }
   function onCard(t, which, cfg) {
-    if (t.paid) return t.paid === which;          // chosen on the payment itself: 'wio', 'share', 'bank:ADCB', 'cash'
+    if (t.paid) return t.paid === which;
     var picked = cfg.cards && cfg.cards[which];
     if (picked) return picked.indexOf(cardKey(t)) >= 0;
     return isCard(t) && (which === 'wio' ? /\bwio\b/i : /emirates nbd|\benbd\b/i).test(t.bank || '');
   }
+  function bankIs(t, re) { return t.paid ? t.paid.indexOf('bank:') === 0 && re.test(t.paid.slice(5)) : re.test(t.bank || ''); }
   function pctOf(id, cfg) { var v = cfg.rules && cfg.rules[id]; return v == null || isNaN(v) ? BY[id].pct : +v; }
   function isNoon(t) { return /\bnoon\b|\bnownow\b/i.test(t.merchant || ''); }
-  function noonKind(t, o) {
-    if (o && o.k === 'o') return 'other';
-    var m = t.merchant || '';
-    if (/food/i.test(m)) return 'food';
-    if (/minutes|grocer|daily|supermarket/i.test(m)) return 'groc';
-    if (t.cat === 'Food & Dining') return 'food';
-    if (t.cat === 'Groceries') return 'groc';
-    return '';
-  }
+  function isUtility(t) { var m = t.merchant || ''; return t.cat === 'Fuel' || LOW.test(m) || GOV.test(m); }
 
   /** Which rules fit this payment on their own, before any change by the user. */
   function defaults(t, cfg, o) {
     var out = [], m = t.merchant || '', add = function (id) { var r = BY[id], p = pctOf(id, cfg); if (p > 0) out.push({ id: id, label: r.label, wallet: r.wallet, pct: p }); };
     if (t.type !== 'debit' || NOT_PURCHASE.indexOf(t.cat) >= 0) return out;
-    if (isNoon(t)) { var k = noonKind(t, o); if (k === 'food') add('noonFood'); else if (k === 'groc') add('noonGroc'); }
-    if (/\b(amazon|amzn)/i.test(m) && !/\baws\b|web services|prime video/i.test(m)) add('amazon');
+    if (isNoon(t) && !(o && o.k === 'o')) add(/minutes/i.test(m) ? 'noonMin' : 'noon');
+    if (/\b(amazon|amzn)/i.test(m) && !/\baws\b|web services|prime video/i.test(m) && bankIs(t, /emirates islamic|\beib\b/i)) add('amazon');
     (cfg.custom || []).forEach(function (c) {
       var words = String(c.w || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
       if (c.p > 0 && words.some(function (w) { return m.toLowerCase().indexOf(w) >= 0; })) out.push({ id: c.id, label: c.n || c.w, wallet: c.n || c.w, pct: +c.p });
     });
-    if (onCard(t, 'share', cfg) && SHARE_SHOPS.test(m)) add('share');
+    if (onCard(t, 'share', cfg)) add(SHARE_MID.test(m) ? 'shareMid' : isUtility(t) ? 'shareLow' : 'share');
     else if (onCard(t, 'wio', cfg)) add(t.cat === 'Fuel' || LOW.test(m) ? 'wioLow' : GOV.test(m) ? 'wioGov' : 'wio');
+    else if (bankIs(t, /\brak\s*bank|rakbank/i)) add('rak');
     if (cfg.stack === false && out.length > 1) out = [out.slice().sort(function (a, b) { return b.pct - a.pct; })[0]];
     return out;
   }
@@ -66,8 +64,7 @@
     });
     var extra = (o.p > 0 ? t.v * o.p / 100 : 0) + (o.a > 0 ? +o.a : 0);
     if (extra > 0 && t.type === 'debit') parts.push({ id: 'own', label: o.l || 'Added by you', wallet: o.l || 'Other offers', pct: o.p || 0, off: false, amt: extra, own: true });
-    return { parts: parts, total: parts.reduce(function (a, p) { return a + p.amt; }, 0), unclear: t.type === 'debit' && NOT_PURCHASE.indexOf(t.cat) < 0 && isNoon(t) && !noonKind(t, o),
-      edited: !!((o.x || []).length || o.p || o.a) };
+    return { parts: parts, total: parts.reduce(function (a, p) { return a + p.amt; }, 0), unclear: false, edited: !!((o.x || []).length || o.p || o.a) };
   }
 
   /** Every payment at once. twin links a Gmail alert and the SMS for the same payment, so a change on one counts for both.
@@ -104,5 +101,5 @@
     return Object.keys(g).map(function (k) { return g[k]; }).sort(function (a, b) { return b.n - a.n; });
   }
 
-  root.Cashback = { RULES: RULES, compute: compute, forPayment: forPayment, cards: cards, onCard: onCard, pctOf: pctOf, isShareShop: function (m) { return SHARE_SHOPS.test(m || ''); }, NOT_PURCHASE: NOT_PURCHASE };
+  root.Cashback = { RULES: RULES, compute: compute, forPayment: forPayment, cards: cards, onCard: onCard, pctOf: pctOf, NOT_PURCHASE: NOT_PURCHASE };
 })(typeof window !== 'undefined' ? window : globalThis);
