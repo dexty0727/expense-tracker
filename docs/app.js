@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 12;
+  var APP_VERSION = 13;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -106,12 +106,31 @@
       setBusy(false, 'ok');
       render();
       if (msg) toast(typeof msg === 'function' ? msg(j) : msg);
+      setTimeout(autoFix, 50);
       return j;
     }).catch(function (e) {
       setBusy(false, 'err');
       toast('⚠️ ' + (e.message === 'Failed to fetch' ? 'Offline — showing saved data' : e.message));
       throw e;
     });
+  }
+
+  // Amazon Now is grocery delivery: move such payments from Shopping to Groceries, once each.
+  // Done here so it works without updating the Google script; each payment is handled only once, so changing it back sticks.
+  var AMZ_NOW = /\b(amazon|amzn)[\s._-]*now\b/i, fixing = false, fixFailed = false;
+  function autoFix() {
+    if (fixing || fixFailed || !state.data || !state.conn || state.busy) return;
+    var done = {}; ((state.data.budgets || {}).__autoGroc || []).forEach(function (id) { done[id] = 1; });
+    var todo = allTx().filter(function (t) { return t.type === 'debit' && t.source !== 'Manual' && !done[t.id] && AMZ_NOW.test((t.merchant || '') + ' ' + (t.raw || '')); });
+    if (!todo.length) return;
+    var move = todo.filter(function (t) { return t.category === 'Shopping' || t.category === 'Other'; });
+    fixing = true;
+    move.reduce(function (p, t) { return p.then(function () { return api('update', { id: t.id, fields: { category: 'Groceries' }, remember: false }); }); }, Promise.resolve())
+      .then(function () {
+        return saveBudgets(function (b) { b.__autoGroc = (b.__autoGroc || []).concat(todo.map(function (t) { return t.id; })).slice(-2000); },
+          move.length ? (move.length === 1 ? '1 Amazon Now payment' : move.length + ' Amazon Now payments') + ' moved to Groceries' : null);
+      })
+      .then(function () { fixing = false; }, function () { fixing = false; fixFailed = true; });
   }
 
   // Quiet background refresh: no pop-ups, and the screen is redrawn only when something changed.
@@ -126,7 +145,7 @@
       if (state.busy || seq !== changeSeq || !j.transactions || !state.conn) return; // you changed something meanwhile; keep that
       setBusy(false, 'ok');
       if (fingerprint(j) === before) return;
-      state.data = j; save(LS_CACHE, j); render();
+      state.data = j; save(LS_CACHE, j); render(); setTimeout(autoFix, 50);
     }).catch(function () { syncing = false; if (!state.busy) setBusy(false, 'err'); });
   }
 
@@ -1432,7 +1451,7 @@
   function makeDemo() {
     var seed = 7; function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
     var M = [['Talabat', 'Food & Dining', 25, 120, 'Credit Card'], ['Deliveroo', 'Food & Dining', 30, 140, 'Credit Card'], ['Carrefour', 'Groceries', 40, 450, 'Debit Card'],
-      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 400, 'Credit Card'], ['Noon Food', 'Food & Dining', 30, 110, 'Credit Card'], ['Noon Minutes', 'Groceries', 25, 160, 'Credit Card'], ['Amazon.ae', 'Shopping', 40, 600, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
+      ['Spinneys', 'Groceries', 60, 380, 'Credit Card'], ['Noon', 'Shopping', 50, 400, 'Credit Card'], ['Amazon Now', 'Shopping', 20, 90, 'Credit Card'], ['Noon Food', 'Food & Dining', 30, 110, 'Credit Card'], ['Noon Minutes', 'Groceries', 25, 160, 'Credit Card'], ['Amazon.ae', 'Shopping', 40, 600, 'Credit Card'], ['Careem', 'Transport', 18, 90, 'Credit Card'],
       ['Salik', 'Transport', 4, 8, 'Salik'], ['Enoc', 'Fuel', 80, 220, 'Debit Card'], ['Tim Hortons', 'Food & Dining', 15, 45, 'Debit Card'],
       ['Life Pharmacy', 'Health', 30, 250, 'Debit Card'], ['Vox Cinemas', 'Entertainment', 50, 180, 'Credit Card'], ['Ahmed Ali', 'Transfers', 100, 1500, 'Bank']];
     var tx = [], now = new Date(), id = 0;

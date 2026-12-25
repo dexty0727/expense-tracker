@@ -447,6 +447,7 @@ function parseTransaction(text, sender) {
     transfer: /\btransfer|\btrf\b|\bremittance|\bsent to\b/i.test(t)
   };
   if (type === 'credit' && /\bsalary\b/i.test(t)) parsed.merchant = 'Salary';
+  if (/\b(amazon|amzn)[\s._-]*now\b/i.test(t)) parsed.amazonNow = true;  // Amazon's quick grocery delivery
   if (parsed.merchant === 'Unknown' || parsed.merchant === 'Credit') {
     var b = BRAND_FALLBACK.filter(function (w) { return new RegExp('\\b' + w + '\\b', 'i').test(t); })[0];
     if (b) parsed.merchant = b.length <= 4 ? b.toUpperCase() : b.charAt(0).toUpperCase() + b.slice(1);
@@ -457,7 +458,7 @@ function parseTransaction(text, sender) {
   return parsed;
 }
 
-var BRAND_FALLBACK = ['salik', 'dewa', 'sewa', 'addc', 'fewa', 'etisalat', 'careem', 'talabat', 'deliveroo', 'noon', 'amazon',
+var BRAND_FALLBACK = ['salik', 'dewa', 'sewa', 'addc', 'fewa', 'etisalat', 'careem', 'talabat', 'deliveroo', 'noon', 'amazon now', 'amazon',
   'enoc', 'adnoc', 'emarat', 'nol', 'rta', 'carrefour', 'lulu', 'swiggy', 'zomato', 'uber', 'netflix', 'spotify', 'parkin', 'empower'];
 
 /** Returns {amount, currency} — the first amount that is not a balance / limit. */
@@ -575,6 +576,7 @@ function categorize(parsed, rules) {
   var m = (parsed.merchant || '').toLowerCase();
   if (rules && rules[m]) return rules[m];
   if (parsed.cardPayment) return 'Credit Card Bill';
+  if (parsed.type !== 'credit' && (parsed.amazonNow || /\b(amazon|amzn)[\s._-]*now\b/.test(m))) return 'Groceries';
   if (parsed.type === 'credit') {
     if (parsed.refund) return 'Refund';
     return 'Income';

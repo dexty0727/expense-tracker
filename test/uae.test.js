@@ -21,3 +21,10 @@ const cases=[
  'Dear Customer, AED 35.00 was debited from your Wio account for CAREEM RIDE on 12 Dec.'
 ];
 for(const c of cases){const p=ctx.parseTransaction(c,'');console.log((p?`${p.type.padEnd(6)} ${(p.currency||'?')} ${String(p.amount).padStart(8)} | ${String(p.merchant).padEnd(22)} | ${ctx.categorize(p,{}).padEnd(16)} | ${p.mode.padEnd(11)} | ${String(p.bank).padEnd(12)} | ${p.account}`:'— skipped —'),' <=',c.slice(0,45));}
+
+// Amazon Now is groceries, plain Amazon stays shopping
+{ const a=require('assert'); const c=x=>ctx.categorize(ctx.parseTransaction(x,''),{});
+  a.equal(c('AED 64.00 was spent on your Credit Card ending 5678 at AMAZON NOW on 20-DEC-2026. Available limit AED 9,000.00'),'Groceries');
+  a.equal(c('Purchase of AED 30.00 with Card ending 1234 at AMAZONNOW DXB. Avl Balance AED 900.00'),'Groceries');
+  a.equal(c('AED 230.00 was spent on your Credit Card ending 5678 at AMAZON.AE on 12-DEC-2026. Available limit AED 9,770.00'),'Shopping');
+  console.log('AMAZON NOW OK'); }
