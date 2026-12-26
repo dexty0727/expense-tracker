@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 16;
+  var APP_VERSION = 17;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -492,10 +492,6 @@
     $('csNote').textContent = (cb > 0 && s.spent > 0 ? (cb / s.spent * 100).toFixed(1) + '% back, estimated from your cashback rules' : 'No cashback found here yet') + ' ›';
 
     // Tiles
-    $('tReceived').textContent = money(s.received);
-    var net = s.received - s.spent;
-    $('tNet').textContent = (net < 0 ? '−' : '') + money(Math.abs(net));
-    $('tNet').className = 'tile-value ' + (net < 0 ? 'neg' : 'pos');
     $('tAvgLabel').textContent = f.day ? 'Biggest spend' : 'Avg / day';
     $('tAvg').textContent = money(f.day ? s.biggest : s.spent / Math.max(1, days));
     $('tCount').textContent = s.list.length;
