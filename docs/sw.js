@@ -1,5 +1,5 @@
 // App-shell cache. Bump VERSION on every update so phones pick up the new files.
-var VERSION = 'v14';
+var VERSION = 'v15';
 var SHELL = ['./', 'index.html', 'style.css', 'analytics.js', 'cashback.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-180.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));

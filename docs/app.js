@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 14;
+  var APP_VERSION = 15;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -118,8 +118,38 @@
   // Amazon Now is grocery delivery: move such payments from Shopping to Groceries, once each.
   // Done here so it works without updating the Google script; each payment is handled only once, so changing it back sticks.
   var AMZ_NOW = /\b(amazon|amzn)[\s._-]*now\b|\bnoon[\s._-]*minutes\b/i, fixing = false, fixFailed = false;
+  function cashMigrate() {
+    var c = cashCfg(); if (c.mig >= 2 || !c.tx) return false;
+    var byId = {}; allTx().forEach(function (t) { byId[t.id] = t; });
+    var picked = [].concat((c.cards && c.cards.wio) || [], (c.cards && c.cards.share) || []);
+    var names = {}, edits = {}, near = function (v, x) { return Math.abs((+v || 0) - x) < 1e-6; };
+    Object.keys(c.tx).forEach(function (id) {
+      var o = c.tx[id], t = byId[id]; if (!t || t.type !== 'debit') return;
+      var key = t.account ? '#' + String(t.account).slice(-4) : '', bank = o.b && o.b.indexOf('bank:') === 0 ? o.b.slice(5) : '';
+      if (key && picked.indexOf(key) >= 0) return;
+      var amz = /\b(amazon|amzn)/i.test(t.merchant || ''), g = '';
+      if (/rak/i.test(bank) || (!o.b && near(o.p, 0.15))) g = 'RAKBANK';
+      else if (/emirates islamic/i.test(bank) || (!o.b && amz && near(o.p, 6))) g = 'Emirates Islamic';
+      if (!g) return;
+      var n = Object.assign({}, o);
+      if (near(n.p, g === 'RAKBANK' ? 0.15 : 6)) { delete n.p; delete n.l; }   // now added automatically, so it would count twice
+      if (key) { names[key] = g; if (n.b === 'bank:' + g) delete n.b; } else n.b = 'bank:' + g;
+      edits[id] = n;
+    });
+    if (!Object.keys(edits).length) return false;
+    fixing = true;
+    var ks = Object.keys(names);
+    saveCash(function (cc) {
+      cc.mig = 2; cc.names = cc.names || {}; cc.tx = cc.tx || {};
+      ks.forEach(function (k) { cc.names[k] = names[k]; });
+      Object.keys(edits).forEach(function (id) { if (!cc.tx[id]) return; if (Object.keys(edits[id]).length) cc.tx[id] = edits[id]; else delete cc.tx[id]; });
+    }, ks.length ? ks.map(function (k) { return names[k] + ' ••' + k.slice(1); }).join(' and ') + ' now set for every payment' : 'Cashback updated')
+      .then(function () { fixing = false; }, function () { fixing = false; fixFailed = true; });
+    return true;
+  }
   function autoFix() {
     if (fixing || fixFailed || !state.data || !state.conn || state.busy) return;
+    if (cashMigrate()) return;
     var done = {}; ((state.data.budgets || {}).__autoGroc || []).forEach(function (id) { done[id] = 1; });
     var todo = allTx().filter(function (t) { return t.type === 'debit' && t.source !== 'Manual' && !done[t.id] && AMZ_NOW.test((t.merchant || '') + ' ' + (t.raw || '')); });
     if (!todo.length) return;
@@ -680,8 +710,9 @@
   }
   function smsTx() { return allTx().filter(function (t) { return t.source !== 'Email'; }); }  // Analytics and Cashback use SMS (and what you typed), not Gmail
   function norm(t) {
-    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: bankName(t), fixed: fixedOf(t), account: t.account, mode: t.mode, ignored: !!t.ignored };
+    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: acctBank(t) || bankName(t), fixed: fixedOf(t), account: t.account, mode: t.mode, ignored: !!t.ignored };
   }
+  function acctBank(t) { var n = cashCfg().names, k = t.account ? '#' + String(t.account).slice(-4) : ''; return k && n && n[k] ? n[k] : ''; }
   var _cash = {};
   function cashMap() {
     if (_cash.data !== state.data || !_cash.map) _cash = { data: state.data, map: Cashback.compute(allTx().map(norm), cashCfg(), pairs().twin) };
@@ -827,6 +858,16 @@
       if (enb.length) h += '<div class="card"><div class="card-head"><h2>Which is your ENBD SHARE card?</h2></div><p class="small muted an-sub">Tap it once. Every payment from that card then gets the SHARE card cashback, on both phones.</p><div class="cards-pick">' +
         enb.map(function (c) { return '<button type="button" class="ck" data-sharepick="' + esc(c.key) + '">' + esc(c.bank || 'Bank not named') + ' ••' + esc(c.account) + '<small>' + esc(c.mode || 'account') + ' · ' + plural(c.n, 'payment') + '</small></button>'; }).join('') + '</div></div>';
     }
+    [['RAKBANK', /rak\s*bank|rakbank/i, '0.15% on all spends'], ['Emirates Islamic', /emirates islamic/i, '6% on Amazon and Amazon Now']].forEach(function (x) {
+      var cc1 = cashCfg(); if (cc1.noAsk && cc1.noAsk[x[0]]) return;
+      var known = smsTx().some(function (t) { return t.type === 'debit' && x[1].test(norm(t).bank || ''); });
+      if (known) return;
+      var opts = Cashback.cards(smsTx().map(norm)).filter(function (c) { return c.account && !c.bank && !((cc1.cards && cc1.cards.wio) || []).concat((cc1.cards && cc1.cards.share) || []).some(function (k) { return k === c.key; }); }).slice(0, 6);
+      if (!opts.length) return;
+      h += '<div class="card"><div class="card-head"><h2>Which is your ' + x[0] + ' card?</h2></div><p class="small muted an-sub">Your messages don’t name the bank. Tap the card once and every payment from it gets ' + x[2] + '.</p><div class="cards-pick">' +
+        opts.map(function (c) { return '<button type="button" class="ck" data-bankpick="' + esc(c.key) + '" data-bank="' + esc(x[0]) + '">Bank not named ••' + esc(c.account) + '<small>' + esc(c.mode || 'account') + ' · ' + plural(c.n, 'payment') + '</small></button>'; }).join('') +
+        '<button type="button" class="ck" data-noask="' + esc(x[0]) + '">I don’t use this card<small>stop asking</small></button></div></div>';
+    });
     var ask = [];
     if (!cardKnown('wio')) ask.push('Wio credit card');
     if (ask.length && allTx().length) h += '<div class="card"><div class="card-head"><h2>One thing to set up</h2></div><p class="small muted an-sub">I couldn’t recognise your <b>' + ask.join('</b> or <b>') + '</b> in your payments, so its cashback isn’t counted yet. Pick the card from the list once.</p><button class="btn primary" data-cbrules="1">Choose my cards</button></div>';
@@ -1551,8 +1592,9 @@
         var dt = new Date(day.getTime() + (8 + rnd() * 14) * 3600000);
         if (dt > now) continue;
         tx.push({ id: 'd' + (id++), date: dt.toISOString(), type: 'debit', amount: Math.round(m[2] + rnd() * (m[3] - m[2])), merchant: m[0], category: m[1], mode: m[4],
-          bank: m[0] === 'Vox Cinemas' ? 'Emirates NBD' : m[4] === 'Credit Card' ? 'Wio' : 'Emirates NBD', account: m[0] === 'Vox Cinemas' ? '9012' : m[4] === 'Credit Card' ? '5678' : '1234', currency: 'AED', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
-          raw: m[4] === 'Credit Card' ? 'Your Cr.Card XXX5678 was used for AED' + m[2] + '.00 at ' + m[0].toUpperCase() + ',DUBAI-AE. Avl Cr. Limit is AED 18,880.00.' : '' });
+          bank: m[0] === 'Amazon.ae' || m[0] === 'Life Pharmacy' ? '' : m[0] === 'Vox Cinemas' ? 'Emirates NBD' : m[4] === 'Credit Card' ? 'Wio' : 'Emirates NBD',
+          account: m[0] === 'Amazon.ae' ? '3333' : m[0] === 'Life Pharmacy' ? '4444' : m[0] === 'Vox Cinemas' ? '9012' : m[4] === 'Credit Card' ? '5678' : '1234', currency: 'AED', ref: '', source: rnd() > .2 ? 'SMS' : 'Email', ignored: false, note: '',
+          raw: m[0] === 'Amazon.ae' || m[0] === 'Life Pharmacy' ? '' : m[4] === 'Credit Card' ? 'Your Cr.Card XXX5678 was used for AED' + m[2] + '.00 at ' + m[0].toUpperCase() + ',DUBAI-AE. Avl Cr. Limit is AED 18,880.00.' : '' });
         var last = tx[tx.length - 1];
         if (last.source === 'SMS' && rnd() > .6) tx.push(Object.assign({}, last, { id: 'd' + (id++), source: 'Email', date: new Date(dt.getTime() + 4 * 60000).toISOString() }));
       }
@@ -1601,6 +1643,10 @@
       if (e.target.closest('[data-cbrules]')) { openRules(); return; }
       var ct = e.target.closest('[data-cbtab]');
       if (ct) { state.cbTab = ct.dataset.cbtab; renderCashback(); return; }
+      var bp = e.target.closest('[data-bankpick]');
+      if (bp) { if (state.busy) return; saveCash(function (c) { rememberPay(c, bp.dataset.bankpick, 'bank:' + bp.dataset.bank); }, bp.dataset.bank + ' card saved').catch(function () {}); return; }
+      var na = e.target.closest('[data-noask]');
+      if (na) { if (state.busy) return; saveCash(function (c) { c.noAsk = c.noAsk || {}; c.noAsk[na.dataset.noask] = 1; }, 'OK').catch(function () {}); return; }
       var sp = e.target.closest('[data-sharepick]');
       if (sp) { if (state.busy) return; saveCash(function (c) { c.cards = c.cards || {}; c.cards.share = []; rememberPay(c, sp.dataset.sharepick, 'share'); }, 'SHARE card saved').catch(function () {}); return; }
       var nq = e.target.closest('[data-noon]');
