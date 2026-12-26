@@ -34,14 +34,16 @@
   }
   function bankIs(t, re) { return t.paid ? t.paid.indexOf('bank:') === 0 && re.test(t.paid.slice(5)) : re.test(t.bank || ''); }
   function pctOf(id, cfg) { var v = cfg.rules && cfg.rules[id]; return v == null || isNaN(v) ? BY[id].pct : +v; }
-  function isNoon(t) { return /\bnoon\b|\bnownow\b/i.test(t.merchant || ''); }
+  function isNoon(t) { return /\bnoon\b|\bnownow\b/i.test(t.merchant || '') || /\bnoon[\s._-]*minutes\b/i.test(t.raw || ''); }
+  // Noon Minutes if the shop name or the bank message says so (the shop name is often just "Noon")
+  function isNoonMinutes(t) { return /minutes/i.test(t.merchant || '') || /\bnoon[\s._-]*minutes\b/i.test(t.raw || ''); }
   function isUtility(t) { var m = t.merchant || ''; return t.cat === 'Fuel' || LOW.test(m) || GOV.test(m); }
 
   /** Which rules fit this payment on their own, before any change by the user. */
   function defaults(t, cfg, o) {
     var out = [], m = t.merchant || '', add = function (id) { var r = BY[id], p = pctOf(id, cfg); if (p > 0) out.push({ id: id, label: r.label, wallet: r.wallet, pct: p }); };
     if (t.type !== 'debit' || NOT_PURCHASE.indexOf(t.cat) >= 0) return out;
-    if (isNoon(t) && !(o && o.k === 'o')) add(/minutes/i.test(m) ? 'noonMin' : 'noon');
+    if (isNoon(t) && !(o && o.k === 'o')) add(isNoonMinutes(t) ? 'noonMin' : 'noon');
     if (/\b(amazon|amzn)/i.test(m) && !/\baws\b|web services|prime video/i.test(m) && bankIs(t, /emirates islamic|\beib\b/i)) add('amazon');
     (cfg.custom || []).forEach(function (c) {
       var words = String(c.w || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);

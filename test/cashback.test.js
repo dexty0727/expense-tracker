@@ -13,6 +13,10 @@ assert.equal(tot(P('Noon Minutes', 'Groceries', 100)), 5);
 assert.equal(tot(P('Noon Food', 'Food & Dining', 100)), 20);
 assert.equal(tot(P('Noon', 'Shopping', 100)), 20);
 assert.equal(tot(P('Noon.com', 'Groceries', 100)), 20);
+assert.equal(tot(P('Noon', 'Groceries', 100, { raw: 'Purchase of AED 100.00 with Card ending 1111 at NOON MINUTES, DUBAI' })), 5);
+assert.equal(tot(P('Noon', 'Shopping', 100, { raw: 'AED 100.00 spent at NOONMINUTES.COM' })), 5);
+assert.equal(tot(P('Noon E-Commerce', 'Shopping', 100, { raw: 'AED 100.00 spent at NOON E-COMMERCE' })), 20);
+assert.equal(tot(P('Card Purchase', 'Groceries', 100, { raw: 'AED 100.00 spent at Noon Minutes' })), 5);
 assert.equal(one(P('Noon', 'Shopping', 100)).unclear, false);
 assert.equal(tot(P('Afternoon Tea', 'Food & Dining', 100)), 0);
 

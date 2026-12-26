@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 15;
+  var APP_VERSION = 16;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -710,7 +710,7 @@
   }
   function smsTx() { return allTx().filter(function (t) { return t.source !== 'Email'; }); }  // Analytics and Cashback use SMS (and what you typed), not Gmail
   function norm(t) {
-    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: acctBank(t) || bankName(t), fixed: fixedOf(t), account: t.account, mode: t.mode, ignored: !!t.ignored };
+    return { id: t.id, date: new Date(t.date), type: t.type, v: conv(t), cat: t.category || 'Other', merchant: t.merchant, source: t.source, bank: acctBank(t) || bankName(t), fixed: fixedOf(t), account: t.account, mode: t.mode, ignored: !!t.ignored, raw: t.raw || '' };
   }
   function acctBank(t) { var n = cashCfg().names, k = t.account ? '#' + String(t.account).slice(-4) : ''; return k && n && n[k] ? n[k] : ''; }
   var _cash = {};
