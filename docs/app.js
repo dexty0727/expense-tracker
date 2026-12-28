@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = 17;
+  var APP_VERSION = 18;
   var LS_CONN = 'et_conn', LS_CACHE = 'et_cache', LS_OPTS = 'et_opts';
   var ICONS = {
     'Food & Dining': '🍔', 'Groceries': '🛒', 'Shopping': '🛍️', 'Transport': '🚕', 'Fuel': '⛽',
@@ -510,7 +510,10 @@
       daily.push({ key: d, value: val, budget: bud + fx, fixed: bMode ? fx : 0, over: over, weekend: isWeekend(dt), future: fut, selected: d === f.day,
         wk: dt.toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2),
         tipHtml: esc(dayLabel(d)) + '<br><b>' + money(val) + '</b>' + (mode === 'budget' && !f.cat ? ' on daily-budget items' : '') +
-          '<br><span class="' + (over ? 'over-label' : 'tip-hint') + '">' + (over ? '⚠ Over budget: ' : 'Budget items: ') + money(bspend) + ' of ' + money(bud) + '</span>' +
+          (fut ? '' : '<br><span class="' + (over ? 'over-label' : 'tip-hint') + '">' + (over ? '⚠ Over budget: ' : 'Budget items: ') + money(bspend) + ' of ' + money(bud) + '</span>') +
+          (fut ? '<br><span class="tip-hint">Budget for this day: ' + money(bud) + '</span>'
+            : '<br><span class="' + (over ? 'over-label' : 'ok-label') + '">' + (over ? 'Over by ' + money(bspend - bud) + ' this day' : money(bud - bspend) + (d === now.getDate() && isCur ? ' still left today' : ' left this day')) + '</span>' +
+              '<br><span class="tip-hint">Month to date: ' + money(bSpent) + ' of ' + money(bAllowed) + '</span> <b class="' + (bAllowed - bSpent < 0 ? 'over-label' : 'ok-label') + '">' + (bAllowed - bSpent < 0 ? '−' : '+') + money(Math.abs(bAllowed - bSpent)) + '</b>') +
           (fx ? '<br><span class="tip-hint">Fixed spends ' + money(fx) + ': budget raised to ' + money(bud + fx) + '</span>' : '') +
           '<br><span class="tip-hint">Tap to ' + (d === f.day ? 'show the whole month' : 'see this day') + '</span>' });
     }
@@ -1238,7 +1241,10 @@
     var r = hit.getBoundingClientRect(), tw = tip.offsetWidth;
     var left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left + r.width / 2 - tw / 2));
     tip.style.left = left + 'px';
-    tip.style.top = (r.top + window.scrollY > 0 ? r.top - tip.offsetHeight + 4 : r.top) + 'px';
+    // Above the chart if it fits under the header, otherwise below it; never under the header or the tab bar
+    var th = tip.offsetHeight, top = r.top - th + 4;
+    if (top < 64) top = Math.min(r.bottom + 4, window.innerHeight - th - 76);
+    tip.style.top = Math.max(64, top) + 'px';
   }
 
   // --------------------------------------------------------------------------
